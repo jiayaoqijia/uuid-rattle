@@ -1,0 +1,196 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How 16 bytes become digits, and where the digits go.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Simd use in_turn
+from Rattle.uuid.crate.proofs.Lists use against, at, each, every, every_is, listed, map_same, of_map, picked
+from Rattle.uuid.specs use AreBytes, braced, digit, hyphenated, simple
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb
+from native.List use
+    drop, get_elem?, get_or, length, length-append, length-map, replicate, set, take, take_left, drop_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, map, zip_with, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The 16 digits in order.
+abbrev pub table : (is_upper : Bool) → List ℕ
+table true = [ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70 ]
+table false = [ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 ]
+
+table_holds : (u : Bool) → every 16 (λ v. eqb (at (table u) v) (digit u v)) ≡ true
+unfolding digit
+table_holds true = refl
+table_holds false = refl
+
+look_up : (u : Bool) (v : ℕ) → v < 16 → at (table u) v ≡ digit u v
+look_up u v small = grind only (every_is 16 (λ v. eqb (at (table u) v) (digit u v)) v (table_holds u) small)
+
+-- The digits of one half of each byte.
+pub looked_up : (op : ℕ → ℕ → ℕ) (half : ℕ → ℕ) (u : Bool) (known group other places found : List ℕ) (b : ℕ)
+    → known ≡ table u
+    → length group ≡ 16
+    → AreBytes group
+    → other ≡ replicate 16 b
+    → places ≡ zip_with op group other
+    → found ≡ map (λ i. get_or known i 0) places
+    → ((x : ℕ) → x < 256 → (op x b ≡ half x) × (half x < 16))
+    → found ≡ map (λ x. digit u (half x)) group
+looked_up op half u known group other places found b is_table size fine is_other is_places is_found is_half =
+    is_found
+    ∙ (λ j. map (λ i. get_or (is_table j) i 0)
+        ((is_places ∙ ap (zip_with op group) is_other ∙ against op group 16 b size) j))
+    ∙ of_map (at (table u)) (λ x. op x b) group
+    ∙ map_same (λ x. at (table u) (op x b)) (λ x. digit u (half x)) group fine
+        (λ x small.
+          let it : (op x b ≡ half x) × (half x < 16) = is_half x small in
+          ap (at (table u)) it.0 ∙ look_up u (half x) it.1)
+
+pub high_half : (x : ℕ) → x < 256 → (x / 2 ^ (4 % 8) ≡ x / 16) × (x / 16 < 16)
+high_half x small = (omega, omega)
+
+pub low_half : (x : ℕ) → x < 256 → (bit_and x 15 ≡ x % 16) × (x % 16 < 16)
+low_half x _ = (bit_and-two-pow-sub-one 4 x, omega)
+
+turn_fits : (i : ℕ) → i < 32 → in_turn 16 i < 32
+turn_fits i below = go (eqb (i % 2) 0)
+  where
+    go : (b : Bool) → cond b (i / 2) (16 + i / 2) < 32
+    go true = omega
+    go false = omega
+
+-- The two vectors that are written have the digits of the 16 bytes.
+pub woven : (u : Bool) (group high low front back : List ℕ)
+    → length group ≡ 16
+    → high ≡ map (λ x. digit u (x / 16)) group
+    → low ≡ map (λ x. digit u (x % 16)) group
+    → length front ≡ 16
+    → length back ≡ 16
+    → ((i : ℕ) → i < 16 → get_elem? front i ≡ get_elem? (high ++ low) (in_turn 16 i))
+    → ((i : ℕ) → i < 16 → get_elem? back i ≡ get_elem? (high ++ low) (in_turn 16 (16 + i)))
+    → front ++ back ≡ simple u group
+woven u group high low front back size is_high is_low size_front size_back first second =
+    let laid_out : group ≡ each 16 (at group) = listed 16 group size in
+    let whole : length (high ++ low) ≡ 32 =
+      omega (length-append high low, ap length is_high, length-map group (λ x. digit u (x / 16)), ap length is_low,
+        length-map group (λ x. digit u (x % 16)), size) in
+    let in_front : front ≡ each 16 (λ i. at (high ++ low) (in_turn 16 i)) =
+      picked 16 front (high ++ low) (in_turn 16) size_front (λ i below. omega (turn_fits i omega, whole)) first in
+    let in_back : back ≡ each 16 (λ i. at (high ++ low) (in_turn 16 (16 + i))) =
+      picked 16 back (high ++ low) (λ i. in_turn 16 (16 + i)) size_back
+        (λ i below. omega (turn_fits (16 + i) omega, whole)) second in
+      (λ j. in_front j ++ in_back j)
+      ∙ (λ j. turns u (is_high j) (is_low j))
+      ∙ ap (λ it. turns u (map (λ x. digit u (x / 16)) it) (map (λ x. digit u (x % 16)) it)) laid_out
+      ∙ turned u (at group)
+      ∙ ap (simple u) (sym laid_out)
+  where
+    turns : Bool → (high low : List ℕ) → List ℕ
+    turns _ high low =
+        each 16 (λ i. at (high ++ low) (in_turn 16 i)) ++ each 16 (λ i. at (high ++ low) (in_turn 16 (16 + i)))
+    turned : (u : Bool) (item : ℕ → ℕ)
+        → turns u (map (λ x. digit u (x / 16)) (each 16 item)) (map (λ x. digit u (x % 16)) (each 16 item))
+          ≡ simple u (each 16 item)
+    turned u item = refl
+
+-- ---- The digits without hyphens
+
+abbrev pub copied : (n : ℕ) (more now : List ℕ) → List ℕ
+copied n more now = take n now ++ (more ++ drop 16 (drop n now))
+
+pub cut_in_two : (u : Bool) (uuid front back : List ℕ) → length front ≡ 16 → front ++ back ≡ simple u uuid
+    → (front ≡ take 16 (simple u uuid)) × (back ≡ drop 16 (simple u uuid))
+cut_in_two u uuid front back size both =
+    (sym (take_left front back) ∙ (λ j. take (size j) (both j)),
+      sym (drop_left front back) ∙ (λ j. drop (size j) (both j)))
+
+pub plain : (u : Bool) (uuid front back old : List ℕ)
+    → length uuid ≡ 16
+    → length front ≡ 16
+    → length old ≡ 32
+    → front ++ back ≡ simple u uuid
+    → copied 16 back (copied 0 front old) ≡ simple u uuid
+plain u uuid front back old size size_front room both =
+    let parts : (front ≡ take 16 (simple u uuid)) × (back ≡ drop 16 (simple u uuid)) =
+      cut_in_two u uuid front back size_front both in
+    let laid_out : uuid ≡ each 16 (at uuid) = listed 16 uuid size in
+      (λ j. copied 16 (parts.1 j) (copied 0 (parts.0 j) (listed 32 old room j)))
+      ∙ ap (λ it. copied 16 (drop 16 (simple u it)) (copied 0 (take 16 (simple u it)) (each 32 (at old)))) laid_out
+      ∙ placed u (at uuid) (at old)
+      ∙ ap (simple u) (sym laid_out)
+  where
+    placed : (u : Bool) (item item' : ℕ → ℕ) → let text = simple u (each 16 item) in
+        copied 16 (drop 16 text) (copied 0 (take 16 text) (each 32 item')) ≡ text
+    placed u item item' = refl
+
+-- ---- The digits with hyphens
+
+abbrev pub hyphens : List ℕ
+hyphens = replicate 16 45
+
+abbrev pub shuffled : (one other places : List ℕ) → List ℕ
+shuffled one other places = map (λ p. get_or (one ++ other) p 0) places
+
+-- The three vectors that are written, which overlap.
+abbrev pub first_part : (front : List ℕ) → List ℕ
+first_part front = shuffled front hyphens [ 0, 1, 2, 3, 4, 5, 6, 7, 16, 8, 9, 10, 11, 16, 12, 13 ]
+
+abbrev pub second_part : (front back : List ℕ) → List ℕ
+second_part front back =
+    shuffled (shuffled front back [ 14, 15, 0, 16, 17, 18, 19, 0, 20, 21, 22, 23, 24, 25, 26, 27 ]) hyphens
+      [ 0, 1, 16, 3, 4, 5, 6, 16, 8, 9, 10, 11, 12, 13, 14, 15 ]
+
+abbrev pub third_part : (back : List ℕ) → List ℕ
+third_part back = shuffled back hyphens [ 1, 2, 3, 16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ]
+
+pub grouped : (u : Bool) (uuid front back old : List ℕ)
+    → length uuid ≡ 16
+    → length front ≡ 16
+    → length old ≡ 36
+    → front ++ back ≡ simple u uuid
+    → copied 20 (third_part back) (copied 16 (second_part front back) (copied 0 (first_part front) old))
+      ≡ hyphenated u uuid
+unfolding replicate
+grouped u uuid front back old size size_front room both =
+    let parts : (front ≡ take 16 (simple u uuid)) × (back ≡ drop 16 (simple u uuid)) =
+      cut_in_two u uuid front back size_front both in
+    let laid_out : uuid ≡ each 16 (at uuid) = listed 16 uuid size in
+      (λ j. all (parts.0 j) (parts.1 j) (listed 36 old room j))
+      ∙ ap (λ it. all (take 16 (simple u it)) (drop 16 (simple u it)) (each 36 (at old))) laid_out
+      ∙ placed u (at uuid) (at old)
+      ∙ ap (hyphenated u) (sym laid_out)
+  where
+    all : (front back old : List ℕ) → List ℕ
+    all front back old =
+        copied 20 (third_part back) (copied 16 (second_part front back) (copied 0 (first_part front) old))
+    placed : (u : Bool) (item item' : ℕ → ℕ) → let text = simple u (each 16 item) in
+        all (take 16 text) (drop 16 text) (each 36 item') ≡ hyphenated u (each 16 item)
+    placed u item item' = refl
+
+-- ---- Braces
+
+pub in_braces : (u : Bool) (uuid old now now' new text : List ℕ)
+    → length uuid ≡ 16
+    → length old ≡ 38
+    → now ≡ take 1 (set old 0 123) ++ now'
+    → now' ≡ text ++ drop 36 (drop 1 (set old 0 123))
+    → text ≡ hyphenated u uuid
+    → new ≡ set now 37 125
+    → new ≡ braced u uuid
+in_braces u uuid old now now' new text size room is_now is_now' is_text is_new =
+    let laid_out : uuid ≡ each 16 (at uuid) = listed 16 uuid size in
+      is_new
+      ∙ ap (λ it. set it 37 125)
+          (is_now ∙ ap (λ it. take 1 (set old 0 123) ++ it)
+            (is_now' ∙ ap (λ it. it ++ drop 36 (drop 1 (set old 0 123))) is_text))
+      ∙ (λ j. all (listed 38 old room j) (hyphenated u (laid_out j)))
+      ∙ placed u (at uuid) (at old)
+      ∙ ap (braced u) (sym laid_out)
+  where
+    all : (old text : List ℕ) → List ℕ
+    all old text = set (take 1 (set old 0 123) ++ (text ++ drop 36 (drop 1 (set old 0 123)))) 37 125
+    placed : (u : Bool) (item item' : ℕ → ℕ)
+        → all (each 38 item') (hyphenated u (each 16 item)) ≡ braced u (each 16 item)
+    placed u item item' = refl

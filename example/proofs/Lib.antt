@@ -1,0 +1,44 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.example.crate.needs use there_and_back-returns-goal, there_and_back-unwrap-allowed-goal
+from Rattle.uuid.specs use IsTextOf, IsUuid, Parses, urn
+from Rattle.uuid.specs.Lemmas use is_uuid, parse_undoes, urn_is_text
+from Rattle.uuid.types use error-Error
+from RattleGenerated.Prelude use Ok, Result, true
+from std.List use List
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- Parsing undoes writing.
+undone : (uuid text : List ℕ) (read : Result (List ℕ) error-Error) → IsUuid uuid → text ≡ urn true uuid
+    → Parses text read
+    → read ≡ Ok uuid
+undone uuid text read good is gives =
+    parse_undoes text uuid read (subst (λ it. IsTextOf it uuid) (sym is) (urn_is_text true uuid good)) gives
+
+-- So there is no error, and `unwrap` can't panic.
+pub there_and_back-unwrap-allowed {𝓁} : there_and_back-unwrap-allowed-goal {𝓁}
+there_and_back-unwrap-allowed known bad =
+    let bytes = known.as_bytes.result.now in
+    let read = undone bytes known.encode_upper-text.result.now known.parse_str.result
+      (is_uuid bytes known.as_bytes.range-length known.as_bytes.range-items)
+      (known.encode_upper-text.ensures.text
+        ∙ ap (urn true) (known.urn.ensures.value ∙ known.from_bytes-uuid.ensures.value))
+      known.parse_str.ensures.value in
+      absurd (cc only (read, bad.1))
+
+pub there_and_back-returns {𝓁} : there_and_back-returns-goal {𝓁}
+there_and_back-returns known =
+    let bytes = known.as_bytes.result.now in
+    let read = undone bytes known.encode_upper-text.result.now known.parse_str.result
+      (is_uuid bytes known.as_bytes.range-length known.as_bytes.range-items)
+      (known.encode_upper-text.ensures.text
+        ∙ ap (urn true) (known.urn.ensures.value ∙ known.from_bytes-uuid.ensures.value))
+      known.parse_str.ensures.value in
+      grind_qf only (read, known.unwrap.ensures.value, known.as_bytes.ensures.value)

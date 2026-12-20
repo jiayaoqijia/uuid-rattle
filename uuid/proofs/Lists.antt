@@ -1,0 +1,118 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists whose length is a numeral, and the lanes of vectors.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.uuid.specs use AreBytes
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-map, replicate, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, map, zip_with, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.uuid.specs.Lemmas.Explicit use at, each, listed
+
+pub first_items : (n : ℕ) (list : List ℕ) → n ≤ length list → take n list ≡ each n (at list)
+first_items zero list _ = refl
+first_items (suc n) [] long = absurd omega
+first_items (suc n) (x ∷ list) long = ap (λ it. x ∷ it) (first_items n list omega)
+
+pub same_items : (n : ℕ) (one other : ℕ → ℕ) → ((i : ℕ) → i < n → one i ≡ other i) → each n one ≡ each n other
+same_items zero one other same = refl
+same_items (suc n) one other same =
+    λ j. same 0 omega j ∷ same_items n (λ i. one (suc i)) (λ i. other (suc i)) (λ i below. same (suc i) omega) j
+
+-- A vector whose lanes are picked from a list.
+pub picked : (n : ℕ) (lanes source : List ℕ) (place : ℕ → ℕ)
+    → length lanes ≡ n
+    → ((i : ℕ) → i < n → place i < length source)
+    → ((i : ℕ) → i < n → get_elem? lanes i ≡ get_elem? source (place i))
+    → lanes ≡ each n (λ i. at source (place i))
+picked zero [] source place _ _ _ = refl
+picked zero (_ ∷ _) source place size _ _ = absurd omega
+picked (suc n) [] source place size _ _ = absurd omega
+picked (suc n) (x ∷ lanes) source place size inside is =
+    let first : some x ≡ some (at source (place 0)) = is 0 omega ∙ get_elem?-eq-get_or source 0 (inside 0 omega) in
+    let first' : x ≡ at source (place 0) = cc only first in
+    λ j. first' j
+      ∷ picked n lanes source (λ i. place (suc i)) omega (λ i below. inside (suc i) omega)
+          (λ i below. is (suc i) omega) j
+
+-- ---- Every operation is a function of one lane
+
+pub against : {A B C : Type 0} (f : A → B → C) (group : List A) (n : ℕ) (b : B) → length group ≡ n
+    → zip_with f group (replicate n b) ≡ map (λ x. f x b) group
+unfolding replicate zip_with
+against f [] zero b _ = refl
+against f [] (suc n) b size = absurd omega
+against f (x ∷ group) zero b size = absurd omega
+against f (x ∷ group) (suc n) b size = ap (λ it. f x b ∷ it) (against f group n b omega)
+
+pub of_map : {A B C : Type 0} (g : B → C) (f : A → B) (group : List A) → map g (map f group) ≡ map (λ x. g (f x)) group
+of_map g f [] = refl
+of_map g f (x ∷ group) = ap (λ it. g (f x) ∷ it) (of_map g f group)
+
+pub same_lanes : (group : List ℕ) → group ≡ map (λ x. x) group
+same_lanes [] = refl
+same_lanes (x ∷ group) = ap (λ it. x ∷ it) (same_lanes group)
+
+-- One more operation, with the same number in each lane on its right.
+pub then_lanes : {C : Type 0} (op : ℕ → ℕ → C) (f : ℕ → ℕ) (group before other : List ℕ) (after : List C) (n b : ℕ)
+    → length group ≡ n
+    → before ≡ map f group
+    → other ≡ replicate n b
+    → after ≡ zip_with op before other
+    → after ≡ map (λ x. op (f x) b) group
+then_lanes op f group before other after n b size is_before is_other is_after =
+    is_after
+    ∙ ap (zip_with op before) is_other
+    ∙ against op before n b (ap length is_before ∙ length-map group f ∙ size)
+    ∙ ap (map (λ x. op x b)) is_before
+    ∙ of_map (λ x. op x b) f group
+
+pub map_same : (f g : ℕ → ℕ) (group : List ℕ) → AreBytes group → ((x : ℕ) → x < 256 → f x ≡ g x)
+    → map f group ≡ map g group
+map_same f g [] _ _ = refl
+map_same f g (x ∷ group) fine same = λ j. same x fine.0 j ∷ map_same f g group fine.1 same j
+
+-- ---- Bytes
+
+pub all_bytes : (group : List ℕ) → ((i : ℕ) → i < length group → at group i < 256) → AreBytes group
+all_bytes [] _ = tt
+all_bytes (x ∷ group) small = (small 0 omega, all_bytes group (λ i below. small (suc i) omega))
+
+-- What a copy to the second half of a cut slice does to the whole.
+pub laid : (now new front front' rest rest' copied more : List ℕ) (n k : ℕ)
+    → front ≡ take n now
+    → front' ≡ front
+    → rest ≡ drop n now
+    → rest' ≡ copied
+    → copied ≡ more ++ drop k rest
+    → new ≡ front' ++ rest'
+    → new ≡ take n now ++ (more ++ drop k (drop n now))
+laid now new front front' rest rest' copied more n k is_front same is_rest same' is_copied is_new =
+    is_new
+    ∙ ap (λ it. it ++ rest') (same ∙ is_front)
+    ∙ ap (λ it. take n now ++ it) (same' ∙ is_copied ∙ ap (λ it. more ++ drop k it) is_rest)
+
+-- ---- A check of every number below a bound, which the proof checker computes
+
+abbrev pub every : ℕ → (ℕ → Bool) → Bool
+every zero _ = true
+every (suc n) test = cond (test n) (every n test) false
+
+pub every_is : (n : ℕ) (test : ℕ → Bool) (i : ℕ) → every n test ≡ true → i < n → test i ≡ true
+every_is zero test i _ below = absurd omega
+every_is (suc n) test i fine below =
+    let here : test n ≡ true = grind_qf only fine in
+    let others : every n test ≡ true = grind_qf only fine in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+    elim cases [ inl same ↦ ap test same ∙ here | inr less ↦ every_is n test i others less ]
+
+pub item_is : (list : List ℕ) (i item : ℕ) → get_elem? list i ≡ some item → at list i ≡ item
+item_is list i item is =
+    let same : some (at list i) ≡ some item = sym (get_elem?-eq-get_or list 0 (at_bound list i is)) ∙ is in
+    cc only same

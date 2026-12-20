@@ -1,0 +1,299 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Finding out what is wrong with a text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, encode_length, first_once, utf8_after
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Char use is_ascii_hexdigit, to_ascii_lowercase
+from Rattle.core.specs.Text.Characters use first_character
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, IsUtf8, Takes, encode, encode_all
+from Rattle.uuid.crate.proofs.Texts use AreAscii
+from Rattle.uuid.specs use blamed, groups, has_braces, has_prefix, part, prefix, starts, stranger, why, wrong_group
+from Rattle.uuid.specs.Lemmas.Explicit use at
+from Rattle.uuid.types use ParseChar, ParseGroupCount, ParseGroupLength, ParseLength
+from native.Bool use eqb, ltb
+from native.List use
+    drop, drop-length, elements, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop, lengths, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Borders between characters
+
+pub after_ascii : (c : ℕ) (rest : List ℕ) → c < 128 → IsUtf8 (c ∷ rest) → IsUtf8 rest
+after_ascii c rest small whole =
+    utf8_after c rest (inl (omega only small), ap (λ it. it ++ rest) (sym (encode_ascii small))) whole
+
+-- A text doesn't start inside a character.
+starts_well : (text : List ℕ) (byte : ℕ) → IsUtf8 text → get_elem? text 0 ≡ some byte → byte / 64 ≢ 2
+starts_well text byte ([], _, is) found = absurd (cc only (ap (λ it. get_elem? it 0) is, found))
+starts_well text byte (c ∷ later, scalars, is) found =
+    first_byte c (encode_all later) byte scalars.0 (ap (λ it. get_elem? it 0) (sym is) ∙ found)
+  where
+    first_byte : (c : ℕ) (rest : List ℕ) (byte : ℕ) → IsScalar c → get_elem? (encode c ++ rest) 0 ≡ some byte
+        → byte / 64 ≢ 2
+    first_byte c rest byte is_scalar found = grind
+
+pub border : (text : List ℕ) (i : ℕ) → i ≤ length text → IsUtf8 (drop i text) → IsBoundary text i
+border text i inside fine =
+    (inside, λ byte _ found. starts_well (drop i text) byte fine (first_of_drop text i ∙ found))
+  where
+    first_of_drop : (text : List ℕ) (i : ℕ) → get_elem? (drop i text) 0 ≡ get_elem? text i
+    first_of_drop text zero = refl
+    first_of_drop [] (suc i) = refl
+    first_of_drop (x ∷ text) (suc i) = first_of_drop text i
+
+pub border-take : (text : List ℕ) (n i : ℕ) → i ≤ length (take n text) → IsBoundary text i → IsBoundary (take n text) i
+border-take text n i inside fine = (inside, λ byte some_ found. fine.1 byte some_ (from_take text n i byte found))
+  where
+    from_take : (text : List ℕ) (n i byte : ℕ) → get_elem? (take n text) i ≡ some byte → get_elem? text i ≡ some byte
+    from_take text zero i byte found = absurd (cc only found)
+    from_take [] (suc n) i byte found = found
+    from_take (x ∷ text) (suc n) zero byte found = found
+    from_take (x ∷ text) (suc n) (suc i) byte found = from_take text n i byte found
+
+first_is_read : (c : ℕ) (rest : List ℕ) → IsScalar c → first_character (encode c ++ rest) ≡ c
+first_is_read c rest is_scalar = grind
+
+pub character_read : (text left : List ℕ) (c : ℕ) → Takes IsFirst text (some c) left → first_character text ≡ c
+character_read text left c it = ap first_character it.1 ∙ first_is_read c left it.0
+
+pub character_missing : (text left : List ℕ) (c : ℕ) (rest : List ℕ) → text ≡ c ∷ rest
+    → ¬ (Takes IsFirst text none left)
+character_missing text left c rest is it = absurd (cc only (is, it.2))
+
+-- ---- One step through the body
+
+pub step : (body : List ℕ) (i c : ℕ) → get_elem? body i ≡ some c → drop i body ≡ c ∷ drop (i + 1) body
+step body i c found = drop_next body i found
+
+digit-small : (c : ℕ) → is_ascii_hexdigit c ≡ true → c < 128
+digit-small c is = grind
+
+pub stranger_here : (place c : ℕ) (rest : List ℕ) → c ≢ 45 → is_ascii_hexdigit c ≡ false
+    → stranger place (c ∷ rest) ≡ some place
+stranger_here place c rest other is = grind_qf
+
+pub none_strange : (place c : ℕ) (rest : List ℕ) → (c ≡ 45) ⊎ (is_ascii_hexdigit c ≡ true)
+    → stranger place (c ∷ rest) ≡ stranger (place + 1) rest
+none_strange place c rest (inl is) = rw is (ap (λ p. stranger p rest) omega)
+none_strange place c rest (inr is) = rw is (ap (λ p. stranger p rest) omega)
+
+pub ascii_here : (c : ℕ) → (c ≡ 45) ⊎ (is_ascii_hexdigit c ≡ true) → c < 128
+ascii_here c (inl is) = omega
+ascii_here c (inr is) = digit-small c is
+
+pub some_group : (body : List ℕ) → 0 < length (groups body)
+some_group [] = omega
+some_group (c ∷ body) = cases (eqb c 45) (some_group body)
+  where
+    cases : (b : Bool) → 0 < length (groups body)
+        → 0 < length (cond b (0 ∷ groups body) (suc (get_or (groups body) 0 0) ∷ drop 1 (groups body)))
+    cases true _ = omega
+    cases false _ = omega
+
+pub one_more_group : (c : ℕ) (rest : List ℕ) → c ≡ 45 → length (groups (c ∷ rest)) ≡ length (groups rest) + 1
+one_more_group c rest is = rw is omega
+
+pub same_groups : (c : ℕ) (rest : List ℕ) → c ≢ 45 → length (groups (c ∷ rest)) ≡ length (groups rest)
+same_groups c rest other =
+    rw (let it : eqb c 45 ≡ false = grind in it) (omega (some_group rest, length-drop 1 (groups rest)))
+
+pub few_groups : (body : List ℕ) → length (groups body) ≤ length body + 1
+few_groups [] = omega
+few_groups (c ∷ body) = cases (eqb c 45) (few_groups body)
+  where
+    cases : (b : Bool) → length (groups body) ≤ length body + 1
+        → length (cond b (0 ∷ groups body) (suc (get_or (groups body) 0 0) ∷ drop 1 (groups body)))
+          ≤ suc (length body) + 1
+    cases true few = omega
+    cases false few = omega (length-drop 1 (groups body), few)
+
+pub nothing_left : (body : List ℕ) (i : ℕ) → length body ≤ i → drop i body ≡ []
+nothing_left [] zero _ = refl
+nothing_left [] (suc i) _ = refl
+nothing_left (_ ∷ _) zero past = absurd omega
+nothing_left (_ ∷ body) (suc i) past = nothing_left body i omega
+
+-- At the end of the body, all groups are counted.
+pub ended : (body : List ℕ) (i count : ℕ) → length body ≤ i → stranger 0 body ≡ stranger i (drop i body)
+    → count + length (groups (drop i body)) ≡ length (groups body) + 1
+    → (stranger 0 body ≡ none) × (length (groups body) ≡ count)
+ended body i count past is counted =
+    let over : drop i body ≡ [] = nothing_left body i past in
+      (is ∙ ap (stranger i) over,
+        let one : count + 1 ≡ length (groups body) + 1 =
+          sym (ap (λ it. count + length (groups it)) over) ∙ counted in omega only one)
+
+pub blamed_character : (size start : ℕ) (has_hyphens : Bool) (body : List ℕ) (place : ℕ)
+    → stranger 0 body ≡ some place
+    → blamed size start has_hyphens body ≡ ParseChar (first_character (drop place body)) (start + place)
+blamed_character size start has_hyphens body place is = rw is refl
+
+pub blamed_groups : (size start : ℕ) (has_hyphens : Bool) (body : List ℕ) (count : ℕ)
+    → stranger 0 body ≡ none
+    → length (groups body) ≡ count
+    → blamed size start has_hyphens body
+      ≡ cond (eqb count 1 && not has_hyphens) (ParseLength size)
+          (cond (eqb count 5) (wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)) (ParseGroupCount count))
+blamed_groups size start has_hyphens body count is counted = rw (is, counted) refl
+
+pub blamed_five : (size start : ℕ) (has_hyphens : Bool) (body : List ℕ) (count : ℕ)
+    → stranger 0 body ≡ none
+    → length (groups body) ≡ count
+    → count ≡ 5
+    → blamed size start has_hyphens body ≡ wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)
+blamed_five size start has_hyphens body count is counted five =
+    blamed_groups size start has_hyphens body 5 is (counted ∙ five)
+
+-- ---- The size of a group
+
+pub group_ends : (body : List ℕ) → (body ≡ []) ⊎ ((rest : List ℕ) × (body ≡ 45 ∷ rest)) → get_or (groups body) 0 0 ≡ 0
+group_ends body (inl is) = rw is refl
+group_ends body (inr (rest, is)) = rw is refl
+
+pub group_grows : (c : ℕ) (rest : List ℕ) → c ≢ 45
+    → get_or (groups (c ∷ rest)) 0 0 ≡ get_or (groups rest) 0 0 + 1
+group_grows c rest other = rw (let it : eqb c 45 ≡ false = grind in it) omega
+
+-- If there is another group, then a hyphen ends this one, and the others are those after the hyphen.
+pub next_group : (body : List ℕ) → 1 < length (groups body)
+    → (groups body ≡ get_or (groups body) 0 0 ∷ groups (drop (get_or (groups body) 0 0 + 1) body))
+      × (get_or (groups body) 0 0 + 1 ≤ length body)
+next_group [] more = absurd omega
+next_group (c ∷ body) more = cases (eqb c 45) (next_group body) more
+  where
+    cases : (b : Bool)
+        → (1 < length (groups body)
+          → (groups body ≡ get_or (groups body) 0 0 ∷ groups (drop (get_or (groups body) 0 0 + 1) body))
+            × (get_or (groups body) 0 0 + 1 ≤ length body))
+        → let sizes = cond b (0 ∷ groups body) (suc (get_or (groups body) 0 0) ∷ drop 1 (groups body)) in
+          1 < length sizes
+          → (sizes ≡ get_or sizes 0 0 ∷ groups (drop (get_or sizes 0 0 + 1) (c ∷ body)))
+            × (get_or sizes 0 0 + 1 ≤ length (c ∷ body))
+    cases true _ _ = (refl, omega)
+    cases false earlier more =
+        let f = get_or (groups body) 0 0 in
+        let it = earlier (omega (more, length-drop 1 (groups body))) in
+        let place : suc f + 1 ≡ suc (f + 1) = omega in
+          (λ j. suc f ∷ (ap (drop 1) it.0 ∙ ap (λ n. groups (drop n (c ∷ body))) (sym place)) j, omega (it.1))
+
+-- How long a group should be.
+abbrev pub want : ℕ → ℕ
+want zero = 8
+want (suc _) = 4
+
+pub want_later : (group : ℕ) → group ≢ 0 → want group ≡ 4
+want_later zero some_ = absurd (some_ refl)
+want_later (suc _) _ = refl
+
+here : (group place len size : ℕ) (wanted sizes : List ℕ) → len ≢ size
+    → wrong_group group place (size ∷ wanted) (len ∷ sizes) ≡ ParseGroupLength group len (place + 1)
+here group place len size wanted sizes other = rw (let it : eqb len size ≡ false = grind in it) refl
+
+pub wrong_here : (group place len : ℕ) (sizes : List ℕ) → group ≤ 4 → 0 < length sizes → len ≡ get_or sizes 0 0
+    → (group ≡ 4) ⊎ (len ≢ want group)
+    → wrong_group group place (drop group [ 8, 4, 4, 4 ]) sizes ≡ ParseGroupLength group len (place + 1)
+wrong_here group place len [] _ some_ _ _ = absurd omega
+wrong_here zero place len (size ∷ sizes) _ _ is (inl four) = absurd omega
+wrong_here zero place len (size ∷ sizes) _ _ is (inr other) =
+    here 0 place size 8 [ 4, 4, 4 ] sizes (λ same. other (is ∙ same))
+    ∙ ap (λ n. ParseGroupLength 0 n (place + 1)) (sym is)
+wrong_here (suc zero) place len (size ∷ sizes) _ _ is (inl four) = absurd omega
+wrong_here (suc zero) place len (size ∷ sizes) _ _ is (inr other) =
+    here 1 place size 4 [ 4, 4 ] sizes (λ same. other (is ∙ same)) ∙ ap (λ n. ParseGroupLength 1 n (place + 1)) (sym is)
+wrong_here (suc (suc zero)) place len (size ∷ sizes) _ _ is (inl four) = absurd omega
+wrong_here (suc (suc zero)) place len (size ∷ sizes) _ _ is (inr other) =
+    here 2 place size 4 [ 4 ] sizes (λ same. other (is ∙ same)) ∙ ap (λ n. ParseGroupLength 2 n (place + 1)) (sym is)
+wrong_here (suc (suc (suc zero))) place len (size ∷ sizes) _ _ is (inl four) = absurd omega
+wrong_here (suc (suc (suc zero))) place len (size ∷ sizes) _ _ is (inr other) =
+    here 3 place size 4 [] sizes (λ same. other (is ∙ same)) ∙ ap (λ n. ParseGroupLength 3 n (place + 1)) (sym is)
+wrong_here (suc (suc (suc (suc zero)))) place len (size ∷ sizes) _ _ is _ =
+    ap (λ n. ParseGroupLength 4 n (place + 1)) (sym is)
+wrong_here (suc (suc (suc (suc (suc _))))) place len _ small _ _ _ = absurd omega
+
+pub right_here : (group place : ℕ) (sizes : List ℕ) → group < 4
+    → wrong_group group place (drop group [ 8, 4, 4, 4 ]) (want group ∷ sizes)
+      ≡ wrong_group (group + 1) (place + want group + 1) (drop (group + 1) [ 8, 4, 4, 4 ]) sizes
+right_here zero place sizes _ = refl
+right_here (suc zero) place sizes _ = refl
+right_here (suc (suc zero)) place sizes _ = refl
+right_here (suc (suc (suc zero))) place sizes _ = refl
+right_here (suc (suc (suc (suc _)))) place sizes small = absurd omega
+
+-- ---- The prefix
+
+pub starts-short : (first text : List ℕ) → length text < length first → starts first text ≡ false
+starts-short [] text less = absurd omega
+starts-short (c ∷ first) [] _ = refl
+starts-short (c ∷ first) (d ∷ text) less = rw (starts-short first text omega) (no (eqb (to_ascii_lowercase d) c))
+  where
+    no : (b : Bool) → (b && false) ≡ false
+    no true = refl
+    no false = refl
+
+pub starts-ascii : (first text : List ℕ) → AreAscii first → starts first text ≡ true → IsUtf8 text
+    → (length first ≤ length text) × IsUtf8 (drop (length first) text)
+starts-ascii [] text _ _ fine = (omega, fine)
+starts-ascii (c ∷ first) [] _ is _ = absurd (cc only is)
+starts-ascii (c ∷ first) (d ∷ text) ascii is fine =
+    let both = all_both (eqb (to_ascii_lowercase d) c) (starts first text) is in
+    let it = starts-ascii first text ascii.1 both.1 (after_ascii d text (lowered d c ascii.0 both.0) fine) in
+      (omega (it.0), it.1)
+  where
+    all_both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    all_both true b is = (refl, is)
+    all_both false b is = absurd (cc only is)
+    lowered : (d c : ℕ) → c < 128 → eqb (to_ascii_lowercase d) c ≡ true → d < 128
+    lowered d c small is = grind
+
+pub prefix-ascii : AreAscii prefix
+prefix-ascii = (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))))
+
+-- ---- The four ways to look at a text
+
+fits : (text : List ℕ) → length text ≢ 0 → length text ≤ 45 → (eqb (length text) 0 || ltb 45 (length text)) ≡ false
+fits text some_ short = grind
+
+apart : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+apart a b other = grind
+
+pub why_braced : (text : List ℕ) → length text ≢ 0 → length text ≤ 45 → length text ≢ 36 → has_braces text ≡ true
+    → why text ≡ blamed (length text) (cond (eqb (length text) 38) 0 1) true (part 1 (length text - 2) text)
+why_braced text some_ short other is = rw (fits text some_ short, apart (length text) 36 other, is) refl
+
+pub why_plain : (text : List ℕ) → length text ≢ 0 → length text ≤ 45 → length text ≢ 36 → has_braces text ≡ false
+    → has_prefix text ≡ false
+    → why text ≡ blamed (length text) 0 false text
+why_plain text some_ short other bare is =
+    rw (fits text some_ short, apart (length text) 36 other, bare, is) refl
+
+pub braces_there : (text : List ℕ) → at text 0 ≡ 123 → at text (length text - 1) ≡ 125 → has_braces text ≡ true
+braces_there text first last = rw (first, last) refl
+
+pub braces_missing : (text : List ℕ) → (at text 0 ≢ 123) ⊎ (at text (length text - 1) ≢ 125) → has_braces text ≡ false
+braces_missing text (inl other) = rw (apart (at text 0) 123 other) refl
+braces_missing text (inr other) = rw (apart (at text (length text - 1)) 125 other) (no (eqb (at text 0) 123))
+  where
+    no : (b : Bool) → (b && false) ≡ false
+    no true = refl
+    no false = refl
+
+-- A text with two braces has two characters at least.
+pub two_braces : (text : List ℕ) (size first last : ℕ) → size ≡ length text → size ≢ 0
+    → get_elem? text 0 ≡ some first
+    → get_elem? text (size - 1) ≡ some last
+    → first ≡ 123
+    → last ≡ 125
+    → 2 ≤ size
+two_braces text zero first last _ some_ _ _ _ _ = absurd (some_ refl)
+two_braces text (suc zero) first last _ _ is is' open_ close =
+    let same : some first ≡ some last = sym is ∙ is' in
+    let same' : first ≡ last = cc only same in
+      absurd (omega only (same', open_, close))
+two_braces text (suc (suc _)) _ _ _ _ _ _ _ _ = omega

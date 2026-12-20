@@ -1,0 +1,50 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads and writes UUIDs, and makes new ones from bytes that are given here.
+
+#![targets("x86_64-linux")]
+
+use uuid::{Builder, Uuid};
+
+/// Writes a UUID and reads it again. That never panics, and gives the same UUID.
+#[total]
+pub fn there_and_back(uuid: &Uuid) -> Uuid
+    ensures { result ≡ uuid.now }
+{
+    // The proof needs to know that there are 16 bytes, and this tells it so.
+    let uuid = Uuid::from_bytes(*uuid.as_bytes());
+    let mut buffer = Uuid::encode_buffer();
+    let text = uuid.urn().encode_upper(&mut buffer);
+    Uuid::parse_str(text).unwrap()
+}
+
+#[unconfined]
+fn main() {
+    for text in [
+        "67e55044-10b1-426f-9247-bb680e5fe0c8",
+        "67E5504410B1426F9247BB680E5FE0C8",
+        "{67e55044-10b1-426f-9247-bb680e5fe0c8}",
+        "urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8",
+        "67e55044-10b1-426f-9247-bb680e5fe0cg",
+        "67e55044-10b1-426f-9247-bb680e5fe0c",
+        "67e5504410b1426f9247bb680e5fe0c",
+    ] {
+        match Uuid::parse_str(text) {
+            Ok(uuid) => println!("{} is {}, {:?}", text, uuid, uuid.get_version()),
+            Err(error) => println!("{}: {}", text, error),
+        }
+    }
+
+    // These bytes are the RFC's examples. Where it counts, take them from the operating system's random numbers.
+    let random = [0x91, 0x91, 0x08, 0xf7, 0x52, 0xd1, 0x03, 0x20, 0x1b, 0xac, 0xf8, 0x47, 0xdb, 0x41, 0x48, 0xa8];
+    let v4 = Builder::from_random_bytes(random).into_uuid();
+    let v7 = Builder::from_unix_timestamp_millis(
+        0x017f_22e2_79b0,
+        &[0x0c, 0xc3, 0x18, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f],
+    )
+    .into_uuid();
+    println!("version 4: {}", v4);
+    println!("version 7: {}", v7.braced());
+    assert!(there_and_back(&v4) == v4 && there_and_back(&v7) == v7);
+}

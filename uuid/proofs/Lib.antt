@@ -1,0 +1,936 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Errors
+pub mod Forms
+pub mod Lists
+pub mod Marks
+pub mod Numbers
+pub mod Reading
+pub mod Texts
+pub mod Writing
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Text.Char use is_ascii_hexdigit
+from Rattle.core.specs.Text.Characters use first_character
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes
+from Rattle.core.specs.Traits.Cmp use and_then, nat_cmp
+from Rattle.core.specs.Numbers.Lanes use SwizzlesBlocks
+from Rattle.core.specs.Numbers.Simd use all
+use Rattle.uuid.crate.needs as needs
+from Rattle.uuid.crate.needs use
+    builder-impl-Builder-with_variant-returns-goal, builder-impl-Builder-with_version-returns-goal,
+    builder-marked-returns-goal, halves-returns-goal, impl-Ord-for-Uuid-cmp-returns-goal,
+    impl-Uuid-from_u64_pair-returns-goal, impl-Uuid-get_version-returns-goal, impl-Uuid-is_max-returns-goal,
+    impl-Uuid-is_nil-returns-goal, read-any-returns-goal, read-bytes-returns-goal, read-bytes-returns-then-not-all-goal,
+    read-has_prefix-returns-goal, read-hyphenated-returns-goal, read-hyphenated-returns-then-text-ne45-goal,
+    write-braced-returns-goal, write-digits-returns-goal, write-hyphenated-returns-goal, write-simple-returns-goal
+from Rattle.uuid.crate.proofs.Errors use
+    after_ascii, ascii_here, blamed_character, blamed_five, blamed_groups, border, border-take, braces_missing,
+    braces_there, character_missing, character_read, ended, few_groups, group_ends, group_grows, next_group,
+    none_strange, nothing_left, one_more_group, prefix-ascii, right_here, same_groups, starts-ascii, starts-short, step,
+    stranger_here, two_braces, want, want_later, why_braced, why_plain, wrong_here
+from Rattle.uuid.crate.proofs.Forms use
+    HasHyphens, bare, bytes_at, carried, gathered_is, hyphens_needed, no_form, prefix_lanes, prefix_mask, reads_32,
+    reads_36, reads_38, reads_45, with_hyphens, without_hyphens
+from Rattle.uuid.crate.proofs.Lists use all_bytes, at, item_is, laid
+from Rattle.uuid.crate.proofs.Marks use future_byte, marked_is, marks, microsoft_byte, ncs_byte, rfc_byte, version_byte
+from Rattle.uuid.crate.proofs.Numbers use
+    by_halves, first_decides, is_the, max_good, nil_good, second_decides, two_halves
+from Rattle.uuid.crate.proofs.Reading use bytes_are, none_fits, reads_digits, sorted_out, values_are
+from Rattle.uuid.crate.proofs.Texts use braced-utf8, front_is, hyphenated-utf8, simple-utf8, urn-utf8
+from Rattle.uuid.crate.proofs.Writing use
+    copied, first_part, grouped, high_half, in_braces, looked_up, low_half, plain, second_part, shuffled, table,
+    third_part, woven
+from Rattle.uuid.specs use
+    IsForm, IsTextOf, Reads, big_endian, blamed, braced, groups, has_braces, has_prefix, hyphenated, max, nil,
+    number_of, order, part, prefix, simple, starts, stranger, urn, variant_byte, version_number, wrong_group
+from Rattle.uuid.types use ParseChar, ParseGroupCount, ParseGroupLength, ParseLength, error-ErrorKind
+from Rattle.uuid.specs.Lemmas use length-braced, length-hyphenated, length-simple, length-urn
+from Rattle.uuid.specs.Lemmas.Numbers use big_endian-append, each_byte
+from Rattle.uuid.specs.Lemmas.Versions use version_max, version_named, version_nil, version_none
+from native.Bits use mul-two-pow-bit_or
+from native.Bool use eqb
+from native.List use drop, drop-drop, drop-take, get_elem?, get_or, length, length-drop, length-take, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, zip_with, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = auto
+
+-- ---- Writing
+
+pub write-digits-returns {𝓁} : write-digits-returns-goal {𝓁}
+write-digits-returns known =
+    let u = known.args.is_upper in
+    let uuid = known.args.uuid.now in
+    let size = known.ranges.uuid-length in
+    let fine = each_byte uuid known.ranges.uuid-items in
+    let is_table : known.from_array-table.result ≡ table u =
+      known.from_array-table.ensures.value
+      ∙ elim known.if-is_upper.branch [
+          | inl way ↦ way.value-is ∙ ap table (sym way.if-is_upper.is)
+          | inr way ↦ way.value-is ∙ ap table (sym way.if-is_upper.is)
+        ] in
+    let group = known.from_array-group.ensures.value in
+      woven u uuid known.swizzle_dyn-high.result known.swizzle_dyn-low.result known.interleave.result.0
+        known.interleave.result.1 size
+        (looked_up (λ x y. x / 2 ^ (y % 8)) (λ x. x / 16) u known.from_array-table.result uuid known.splat.result
+          known.shr.result known.swizzle_dyn-high.result 4 is_table size fine known.splat.ensures.value
+          (known.shr.ensures.value ∙ ap (λ it. zip_with (λ x y. x / 2 ^ (y % 8)) it known.splat.result) group)
+          known.swizzle_dyn-high.ensures.value high_half)
+        (looked_up bit_and (λ x. x % 16) u known.from_array-table.result uuid known.splat-2.result
+          known.bitand.result known.swizzle_dyn-low.result 15 is_table size fine known.splat-2.ensures.value
+          (known.bitand.ensures.value ∙ ap (λ it. zip_with bit_and it known.splat-2.result) group)
+          known.swizzle_dyn-low.ensures.value low_half)
+        known.interleave.range-field-0-length known.interleave.range-field-1-length known.interleave.ensures.low
+        known.interleave.ensures.high
+
+pub write-simple-returns {𝓁} : write-simple-returns-goal {𝓁}
+write-simple-returns known =
+    let front = known.digits-front.result.0 in
+    let back = known.digits-front.result.1 in
+    let old = known.args.out.old in
+    let one : known.borrow-split_at_mut.new ≡ copied 0 front old =
+      laid old known.borrow-split_at_mut.new known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new known.borrow-copy_to_slice.new front 0 16
+        known.split_at_mut.ensures.front known.end-value.0 known.split_at_mut.ensures.rest known.end-value.1.0
+        known.copy_to_slice.ensures.value known.split_at_mut.ensures.writes_back in
+    let two : known.borrow-split_at_mut-2.new ≡ copied 16 back known.borrow-split_at_mut.new =
+      laid known.borrow-split_at_mut.new known.borrow-split_at_mut-2.new known.split_at_mut-2.result.0.old
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old known.split_at_mut-2.result.1.new
+        known.borrow-copy_to_slice-2.new back 16 16 known.split_at_mut-2.ensures.front known.end-value-2.0
+        known.split_at_mut-2.ensures.rest known.end-value-2.1.0 known.copy_to_slice-2.ensures.value
+        known.split_at_mut-2.ensures.writes_back in
+      known.end-out ∙ two ∙ ap (copied 16 back) one
+      ∙ plain known.args.is_upper known.args.uuid.now front back old known.ranges.uuid-length
+          known.digits-front.range-field-0-length known.requires known.digits-front.ensures.value
+
+pub write-hyphenated-returns {𝓁} : write-hyphenated-returns-goal {𝓁}
+write-hyphenated-returns known =
+    let front = known.digits-front.result.0 in
+    let back = known.digits-front.result.1 in
+    let old = known.args.out.old in
+    let dashes = known.splat-hyphens.ensures.value in
+    let first : known.first.result ≡ first_part front =
+      known.first.is ∙ ap (λ it. shuffled front it [ 0, 1, 2, 3, 4, 5, 6, 7, 16, 8, 9, 10, 11, 16, 12, 13 ]) dashes in
+    let second : known.second.result ≡ second_part front back =
+      known.second.is
+      ∙ (λ j. shuffled (known.middle.is j) (dashes j) [ 0, 1, 16, 3, 4, 5, 6, 16, 8, 9, 10, 11, 12, 13, 14, 15 ]) in
+    let third : known.third.result ≡ third_part back =
+      known.third.is ∙ ap (λ it. shuffled back it [ 1, 2, 3, 16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ]) dashes in
+    let one : known.borrow-split_at_mut.new ≡ copied 0 known.first.result old =
+      laid old known.borrow-split_at_mut.new known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new known.borrow-copy_to_slice.new
+        known.first.result 0 16 known.split_at_mut.ensures.front known.end-value.0 known.split_at_mut.ensures.rest
+        known.end-value.1.0 known.copy_to_slice.ensures.value known.split_at_mut.ensures.writes_back in
+    let two : known.borrow-split_at_mut-2.new ≡ copied 16 known.second.result known.borrow-split_at_mut.new =
+      laid known.borrow-split_at_mut.new known.borrow-split_at_mut-2.new known.split_at_mut-2.result.0.old
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old known.split_at_mut-2.result.1.new
+        known.borrow-copy_to_slice-2.new known.second.result 16 16 known.split_at_mut-2.ensures.front
+        known.end-value-2.0 known.split_at_mut-2.ensures.rest known.end-value-2.1.0
+        known.copy_to_slice-2.ensures.value known.split_at_mut-2.ensures.writes_back in
+    let three : known.borrow-split_at_mut-3.new ≡ copied 20 known.third.result known.borrow-split_at_mut-2.new =
+      laid known.borrow-split_at_mut-2.new known.borrow-split_at_mut-3.new known.split_at_mut-3.result.0.old
+        known.split_at_mut-3.result.0.new known.split_at_mut-3.result.1.old known.split_at_mut-3.result.1.new
+        known.borrow-copy_to_slice-3.new known.third.result 20 16 known.split_at_mut-3.ensures.front
+        known.end-value-3.0 known.split_at_mut-3.ensures.rest known.end-value-3.1.0
+        known.copy_to_slice-3.ensures.value known.split_at_mut-3.ensures.writes_back in
+      known.end-out ∙ three ∙ ap (copied 20 known.third.result) (two ∙ ap (copied 16 known.second.result) one)
+      ∙ (λ j. copied 20 (third j) (copied 16 (second j) (copied 0 (first j) old)))
+      ∙ grouped known.args.is_upper known.args.uuid.now front back old known.ranges.uuid-length
+          known.digits-front.range-field-0-length known.requires known.digits-front.ensures.value
+
+pub write-braced-returns {𝓁} : write-braced-returns-goal {𝓁}
+write-braced-returns known =
+    let old = known.args.out.old in
+    let body = known.borrow-split_at_mut-2.new in
+      in_braces known.args.is_upper known.args.uuid.now old known.borrow-split_at_mut.new body known.args.out.new
+        known.borrow-hyphenated.new known.ranges.uuid-length known.requires
+        (known.split_at_mut.ensures.writes_back
+          ∙ λ j. (known.end-value-2.0 ∙ known.split_at_mut.ensures.front) j ++ known.end-value-2.1.0 j)
+        (known.split_at_mut-2.ensures.writes_back
+          ∙ λ j. known.end-value.0 j
+              ++ (known.end-value.1.0 ∙ known.split_at_mut-2.ensures.rest
+                ∙ ap (drop 36) known.split_at_mut.ensures.rest) j)
+        known.hyphenated.ensures.value known.end-out
+
+-- ---- Reading
+
+pub read-bytes-returns-then-not-all {𝓁} : read-bytes-returns-then-not-all-goal {𝓁}
+read-bytes-returns-then-not-all known uuid =
+    let text = known.args.digits in
+    let found =
+      sorted_out text known.splat.result known.sub-number.result known.splat-2.result known.bitor.result
+        known.splat-3.result known.sub-letter.result known.splat-4.result known.splat-5.result _ _ _
+        known.ranges.digits-length known.splat.ensures.value known.sub-number.ensures.value known.splat-2.ensures.value
+        known.bitor.ensures.value known.splat-3.ensures.value known.sub-letter.ensures.value
+        known.splat-4.ensures.value known.simd_lt-is_number.ensures.value known.splat-5.ensures.value
+        known.simd_lt-is_letter.ensures.value known.bitor-2.ensures.value in
+      none_fits text uuid
+        (all_bytes text λ i below. known.ranges.digits-lanes i (omega (below, known.ranges.digits-length)))
+        (sym (ap all found.0) ∙ sym known.all.ensures.value ∙ known.if-not-all.is)
+
+pub read-bytes-returns {𝓁} : read-bytes-returns-goal {𝓁}
+read-bytes-returns known =
+    let text = known.args.digits in
+    let size = known.ranges.digits-length in
+    let found =
+      sorted_out text known.splat.result known.sub-number.result known.splat-2.result known.bitor.result
+        known.splat-3.result known.sub-letter.result known.splat-4.result known.splat-5.result _ _ _ size
+        known.splat.ensures.value known.sub-number.ensures.value known.splat-2.ensures.value
+        known.bitor.ensures.value known.splat-3.ensures.value known.sub-letter.ensures.value
+        known.splat-4.ensures.value known.simd_lt-is_number.ensures.value known.splat-5.ensures.value
+        known.simd_lt-is_letter.ensures.value known.bitor-2.ensures.value in
+      reads_digits text known.select-values.result known.to_array.result size
+        (all_bytes text λ i below. known.ranges.digits-lanes i (omega (below, size)))
+        (sym (ap all found.0) ∙ sym known.all.ensures.value ∙ known.if-not-all.is)
+        (values_are text known.sub-number.result known.sub-letter.result known.splat-6.result known.add.result
+          known.select-values.result _ size found.1 found.2 found.3 known.splat-6.ensures.value
+          known.add.ensures.value known.select-values.ensures.value)
+        λ small.
+          known.to_array.ensures.value
+          ∙ bytes_are known.select-values.result known.from_le_bytes-pairs.result known.splat-7.result
+              known.shl.result known.splat-8.result known.shr.result known.bitor-3.result
+              known.to_le_bytes-joined.result known.swizzle_dyn_within-packed.result known.extract.result
+              known.extract-2.result known.bitor-4.result known.select-values.range-length small
+              known.from_le_bytes-pairs.ensures.value known.from_le_bytes-pairs.range-length
+              known.from_le_bytes-pairs.range-lanes known.splat-7.ensures.value known.shl.ensures.value
+              known.splat-8.ensures.value known.shr.ensures.value known.bitor-3.ensures.value
+              known.to_le_bytes-joined.ensures.value known.to_le_bytes-joined.range-length
+              (subst
+                (λ it. SwizzlesBlocks 16 2 known.to_le_bytes-joined.result it known.swizzle_dyn_within-packed.result)
+                known.from_array.ensures.value known.swizzle_dyn_within-packed.ensures.value)
+              known.extract.ensures.value known.extract-2.ensures.value known.bitor-4.ensures.value
+
+pub read-hyphenated-returns-then-text-ne45 {𝓁} : read-hyphenated-returns-then-text-ne45-goal {𝓁}
+read-hyphenated-returns-then-text-ne45 known uuid is =
+    let text = known.args.text.now in
+    let has : HasHyphens text = hyphens_needed text uuid known.requires is in
+    let clash : (i c : ℕ) → at text i ≡ 45 → get_elem? text i ≡ some c → ¬ (¬ (c ≡ 45)) =
+      λ i c hyphen here other. other (sym (item_is text i c here) ∙ hyphen) in
+      elim known.after-if-text-ne45-2.branch [
+        | inl way ↦
+          elim way.after-if-text-ne45-3.branch [
+            | inl way2 ↦
+              elim way2.after-if-text-ne45-4.branch [
+                | inl way3 ↦ clash 8 known.element-text.value has.0 known.element-text.is way3.if-text-ne45.is
+                | inr way3 ↦
+                  clash 13 way3.element-text-2.value has.1 way3.element-text-2.is way3.if-text-ne45-else-text-ne45.is
+              ]
+            | inr way2 ↦
+              clash 18 way2.element-text-3.value has.2 way2.element-text-3.is way2.if-text-ne45-else-text-ne45-2.is
+          ]
+        | inr way ↦ clash 23 way.element-text-4.value has.3 way.element-text-4.is way.if-text-ne45-else-text-ne45-3.is
+      ]
+
+pub read-hyphenated-returns {𝓁} : read-hyphenated-returns-goal {𝓁}
+read-hyphenated-returns known =
+    let text = known.args.text.now in
+    let size = known.requires in
+    let has : HasHyphens text = (
+      item_is text 8 known.element-text.value known.element-text.is ∙ known.if-text-ne45.is,
+      item_is text 13 known.element-text-2.value known.element-text-2.is ∙ known.if-text-ne45-else-text-ne45.is,
+      item_is text 18 known.element-text-3.value known.element-text-3.is ∙ known.if-text-ne45-else-text-ne45-2.is,
+      item_is text 23 known.element-text-4.value known.element-text-4.is ∙ known.if-text-ne45-else-text-ne45-3.is
+    ) in
+    let digits : known.bitor-4.result ≡ bare text =
+      known.bitor-4.ensures.value
+      ∙ (λ j. zip_with bit_or
+          ((known.bitor-3.ensures.value
+            ∙ λ j. zip_with bit_or
+                ((known.bitor-2.ensures.value
+                  ∙ λ j. zip_with bit_or
+                      ((known.bitor.ensures.value
+                        ∙ λ j. zip_with bit_or (known.group.ensures.value j) (known.group-2.ensures.value j)) j)
+                      (known.group-3.ensures.value j)) j)
+                (known.group-4.ensures.value j)) j)
+          (known.group-5.ensures.value j))
+      ∙ gathered_is text size (bytes_at text (each_byte text known.ranges.text-items)) in
+      carried (IsForm simple) (IsForm hyphenated) (bare text) text known.bytes.result
+        (λ uuid. with_hyphens text uuid size has) (λ uuid. without_hyphens text uuid size)
+        (subst (λ it. Reads (IsForm simple) it known.bytes.result) digits known.bytes.ensures.value)
+
+pub read-has_prefix-returns {𝓁} : read-has_prefix-returns-goal {𝓁}
+read-has_prefix-returns known =
+    let text = known.args.text.now in
+    let lanes : known.all.result
+        ≡ all (zip_with eqb (zip_with bit_or (take 8 text) prefix_mask) (take 8 prefix)) =
+      known.all.ensures.value
+      ∙ ap all (known.simd_eq.ensures.value
+        ∙ λ j. zip_with eqb
+            ((known.bitor-lower.ensures.value
+              ∙ λ j. zip_with bit_or (known.from_slice.ensures.value j) (known.from_array.ensures.value j)) j)
+            (known.from_array-2.ensures.value j)) in
+    let last : (c : ℕ) → get_elem? text 8 ≡ some c → eqb c 58 ≡ eqb (at text 8) 58 =
+      λ c is. ap (λ it. eqb it 58) (sym (item_is text 8 c is)) in
+    let both : known.after-if-all.value ≡ (known.all.result && eqb (at text 8) 58) =
+      elim known.after-if-all.branch [
+        | inl way ↦
+          let colon : eqb way.element-text.value 58 ≡ true = grind only (way.if-text-eq58.is) in
+            way.value-is ∙ λ j. sym way.if-all.is j && (sym colon ∙ last way.element-text.value way.element-text.is) j
+        | inr way ↦
+          elim way.not-then-all.branch [
+            | inl way2 ↦ way.value-is ∙ ap (λ it. it && eqb (at text 8) 58) (sym way2.if-all.is)
+            | inr way2 ↦
+              let other : eqb way2.element-text.value 58 ≡ false = grind only (way2.if-text-eq58.is) in
+                way.value-is
+                ∙ λ j. sym way2.if-all.is j && (sym other ∙ last way2.element-text.value way2.element-text.is) j
+          ]
+      ] in
+      both
+      ∙ ap (λ it. it && eqb (at text 8) 58) lanes
+      ∙ prefix_lanes text known.requires (bytes_at text (each_byte text known.ranges.text-items))
+
+pub read-any-returns {𝓁} : read-any-returns-goal {𝓁}
+read-any-returns known =
+    let text = known.args.text.now in
+    let size = known.len.ensures.value in
+      elim known.after-match-len.branch [
+        | inl way ↦
+          subst (Reads IsTextOf text) (sym way.value-is)
+            (reads_36 text way.hyphenated.result (sym size ∙ way.in_36.is) way.hyphenated.ensures.value)
+        | inr (inl way) ↦
+          subst (Reads IsTextOf text) (sym way.value-is)
+            (reads_32 text way.simple.result (sym size ∙ way.in_32.is) way.simple.ensures.value)
+        | inr (inr (inl way)) ↦
+          subst (Reads IsTextOf text) (sym way.value-is)
+            (reads_38 text way.hyphenated-then-text-eq125.result (sym size ∙ way.in_38.is)
+              (item_is text 0 way.element-text.value way.element-text.is ∙ way.if-text-eq123.is)
+              (item_is text 37 way.element-text-2.value way.element-text-2.is ∙ way.if-text-eq125.is)
+              (subst (λ it. Reads (IsForm hyphenated) it way.hyphenated-then-text-eq125.result)
+                (way.split_at-then-text-eq125.ensures.front ∙ ap (take 36) way.split_at.ensures.rest)
+                way.hyphenated-then-text-eq125.ensures.value))
+        | inr (inr (inr (inl way))) ↦
+          subst (Reads IsTextOf text) (sym way.value-is)
+            (reads_45 text way.hyphenated-then-has_prefix.result (sym size ∙ way.in_45.is)
+              (sym way.has_prefix.ensures.value ∙ way.if-has_prefix.is)
+              (subst (λ it. Reads (IsForm hyphenated) it way.hyphenated-then-has_prefix.result)
+                way.split_at-then-has_prefix.ensures.rest way.hyphenated-then-has_prefix.ensures.value))
+        | inr (inr (inr (inr way))) ↦
+          subst (Reads IsTextOf text) (sym way.value-is) λ uuid.
+            elim way.match-len.branch [
+              | inl way2 ↦
+                let long : length text ≡ 38 = sym size ∙ way2.in_38.is in
+                  no_form text uuid (omega long) (omega long)
+                    (λ _ first last.
+                      elim way2.not-then-text-eq123.branch [
+                        | inl way3 ↦
+                          way3.if-text-eq123.is
+                            (sym (item_is text 0 way2.element-text.value way2.element-text.is) ∙ first)
+                        | inr way3 ↦
+                          way3.if-text-eq125.is
+                            (sym (item_is text 37 way3.element-text-2.value way3.element-text-2.is) ∙ last)
+                      ])
+                    (λ other. absurd (omega (long, other)))
+              | inr (inl way2) ↦
+                let long : length text ≡ 45 = sym size ∙ way2.in_45.is in
+                  no_form text uuid (omega long) (omega long) (λ other. absurd (omega (long, other)))
+                    (λ _. sym way2.has_prefix.ensures.value ∙ way2.if-has_prefix.is)
+              | inr (inr way2) ↦
+                let other : (n : ℕ) → known.len.result ≢ n → length text ≢ n = λ n not is. not (size ∙ is) in
+                let none = way2.in_default.is in
+                  no_form text uuid (other 32 none.1.0) (other 36 none.0)
+                    (λ it. absurd (other 38 none.1.1.0 it)) (λ it. absurd (other 45 none.1.1.1.0 it))
+            ]
+      ]
+
+-- ---- Numbers
+
+pub impl-Uuid-from_u64_pair-returns {𝓁} : impl-Uuid-from_u64_pair-returns-goal {𝓁}
+impl-Uuid-from_u64_pair-returns known =
+    let high = known.args.high_bits in
+    let low = known.args.low_bits in
+    let fits : high * 2 ^ 64 % 2 ^ 128 ≡ high * 2 ^ 64 = omega (known.ranges.high_bits) in
+    let whole : bit_or (high * 2 ^ 64 % 2 ^ 128) low ≡ high * 256 ^ 8 + low =
+      ap (λ n. bit_or n low) fits ∙ mul-two-pow-bit_or 64 high low known.ranges.low_bits in
+      known.from_u128.ensures.value ∙ ap (big_endian 16) whole
+      ∙ big_endian-append 8 8 high low known.ranges.low_bits
+
+pub halves-returns {𝓁} : halves-returns-goal {𝓁}
+halves-returns known =
+    two_halves known.args.bytes known.from_be_bytes-value.result known.ranges.bytes-length
+      (each_byte known.args.bytes known.ranges.bytes-items) known.from_be_bytes-value.ensures.value.0
+
+pub impl-Uuid-is_nil-returns {𝓁} : impl-Uuid-is_nil-returns-goal {𝓁}
+impl-Uuid-is_nil-returns known =
+    let bytes = known.fields_of-self.field-0 in
+    let ranges = known.ranges-fields_of-self in
+      subst (λ it. (eqb known.from_be_bytes.result 0 ≡ true) ↔ (it ≡ nil)) (sym known.fields_of-self.is)
+        (is_the bytes nil known.from_be_bytes.result 0 ranges.self-field-0-length
+          (each_byte bytes ranges.self-field-0-items) nil_good.0 known.from_be_bytes.ensures.value.0 nil_good.1)
+
+pub impl-Uuid-is_max-returns {𝓁} : impl-Uuid-is_max-returns-goal {𝓁}
+impl-Uuid-is_max-returns known =
+    let bytes = known.fields_of-self.field-0 in
+    let ranges = known.ranges-fields_of-self in
+      subst (λ it. (eqb known.from_be_bytes.result (2 ^ 128 - 1) ≡ true) ↔ (it ≡ max)) (sym known.fields_of-self.is)
+        (is_the bytes max known.from_be_bytes.result (2 ^ 128 - 1) ranges.self-field-0-length
+          (each_byte bytes ranges.self-field-0-items) max_good.0 known.from_be_bytes.ensures.value.0 max_good.1)
+
+pub impl-Ord-for-Uuid-cmp-returns {𝓁} : impl-Ord-for-Uuid-cmp-returns-goal {𝓁}
+impl-Ord-for-Uuid-cmp-returns known =
+    let one = known.fields_of-self.field-0 in
+    let other = known.fields_of-other.field-0 in
+    let ranges = known.ranges-fields_of-self in
+    let ranges' = known.ranges-fields_of-other in
+    let a = known.halves.result in
+    let b = known.halves-2.result in
+    let second = nat_cmp a.1 b.1 in
+    let whole : and_then (nat_cmp a.0 b.0) second ≡ order known.args.self.now known.args.other.now =
+      (λ j. and_then
+        (nat_cmp (known.halves.ensures.value.0 j) (known.halves-2.ensures.value.0 j))
+        (nat_cmp (known.halves.ensures.value.1 j) (known.halves-2.ensures.value.1 j)))
+      ∙ sym (by_halves one other ranges.self-field-0-length ranges'.other-field-0-length
+          (each_byte one ranges.self-field-0-items) (each_byte other ranges'.other-field-0-items))
+      ∙ λ j. order (sym known.fields_of-self.is j) (sym known.fields_of-other.is j) in
+      elim known.if-a-c.branch [
+        | inl way ↦
+          way.value-is ∙ way.cmp.ensures.value ∙ sym (first_decides a.0 b.0 second way.if-a-c.is) ∙ whole
+        | inr way ↦
+          way.value-is ∙ way.cmp-else-a-c.ensures.value ∙ sym (second_decides a.0 b.0 second way.if-a-c.is) ∙ whole
+      ]
+
+-- ---- The version and the variant
+
+pub impl-Uuid-get_version-returns {𝓁} : impl-Uuid-get_version-returns-goal {𝓁}
+impl-Uuid-get_version-returns known =
+    let uuid = known.args.self.now in
+    let number : (n : ℕ) → known.get_version_num.result ≡ n → version_number uuid ≡ n =
+      λ n is. sym known.get_version_num.ensures.value ∙ is in
+      elim known.after-match-get_version_num.branch [
+        | inl way ↦ way.value-is ∙ sym (version_nil uuid (way.is_nil.ensures.value.0 way.if-is_nil.is))
+        | inr (inl way) ↦ way.value-is ∙ sym (version_named uuid 1 (number 1 way.in_1.is) omega omega)
+        | inr (inr (inl way)) ↦ way.value-is ∙ sym (version_named uuid 2 (number 2 way.in_2.is) omega omega)
+        | inr (inr (inr (inl way))) ↦
+          way.value-is ∙ sym (version_named uuid 3 (number 3 way.in_3.is) omega omega)
+        | inr (inr (inr (inr (inl way)))) ↦
+          way.value-is ∙ sym (version_named uuid 4 (number 4 way.in_4.is) omega omega)
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+          way.value-is ∙ sym (version_named uuid 5 (number 5 way.in_5.is) omega omega)
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          way.value-is ∙ sym (version_named uuid 6 (number 6 way.in_6.is) omega omega)
+        | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          way.value-is ∙ sym (version_named uuid 7 (number 7 way.in_7.is) omega omega)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+          way.value-is ∙ sym (version_named uuid 8 (number 8 way.in_8.is) omega omega)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+          way.value-is ∙ sym (version_max uuid (way.is_max.ensures.value.0 way.if-is_max.is))
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦
+          way.value-is ∙ sym (elim way.after-match-get_version_num-2.branch [
+            | inl way2 ↦
+              let zero_ = number 0 way2.in_0.is in
+                version_none uuid
+                  (λ _ same. absurd (cc only (sym way2.if-is_nil.is ∙ way2.is_nil.ensures.value.1 same)))
+                  (λ fifteen. absurd (omega (zero_, fifteen))) (inl zero_)
+            | inr (inl way2) ↦
+              let fifteen = number 15 way2.in_15.is in
+                version_none uuid (λ zero_. absurd (omega (zero_, fifteen)))
+                  (λ _ same. absurd (cc only (sym way2.if-is_max.is ∙ way2.is_max.ensures.value.1 same)))
+                  (inr (omega (fifteen)))
+            | inr (inr way2) ↦
+              let n = known.get_version_num.result in
+              let same : version_number uuid ≡ n = number n refl in
+              let (a0, (a1, (a2, (a3, (a4, (a5, (a6, (a7, (a8, (a15, _)))))))))) = way2.in_default.is in
+              let beyond : 8 < n = omega only (a0, a1, a2, a3, a4, a5, a6, a7, a8) in
+                version_none uuid (λ zero_. absurd (omega (beyond, same, zero_)))
+                  (λ fifteen. absurd (a15 (sym same ∙ fifteen))) (inr (omega (beyond, same)))
+          ])
+      ]
+
+pub builder-impl-Builder-with_variant-returns {𝓁} : builder-impl-Builder-with_variant-returns-goal {𝓁}
+builder-impl-Builder-with_variant-returns known =
+    let bytes = known.fields_of-self-field-0.field-0 in
+    let b = known.element-bytes.value in
+    let small = known.ranges-byte.byte in
+    let same : known.args.self ≡ bytes = known.fields_of-self.is ∙ known.fields_of-self-field-0.is in
+    let here : b ≡ at known.args.self 8 =
+      sym (item_is bytes 8 b known.element-bytes.is) ∙ ap (λ it. at it 8) (sym same) in
+    let changed : known.match-v.value ≡ variant_byte known.args.v b =
+      elim known.match-v.branch [
+        | inl way ↦ way.value-is ∙ ncs_byte b small ∙ ap (λ v. variant_byte v b) (sym way.in-NCS.is)
+        | inr (inl way) ↦ way.value-is ∙ rfc_byte b small ∙ ap (λ v. variant_byte v b) (sym way.in-RFC4122.is)
+        | inr (inr (inl way)) ↦
+          way.value-is ∙ microsoft_byte b small ∙ ap (λ v. variant_byte v b) (sym way.in-Microsoft.is)
+        | inr (inr (inr way)) ↦ way.value-is ∙ future_byte b small ∙ ap (λ v. variant_byte v b) (sym way.in-Future.is)
+      ] in
+      λ j. set (sym same j) 8 ((changed ∙ ap (variant_byte known.args.v) here) j)
+
+pub builder-impl-Builder-with_version-returns {𝓁} : builder-impl-Builder-with_version-returns-goal {𝓁}
+builder-impl-Builder-with_version-returns known =
+    let bytes = known.fields_of-self-field-0.field-0 in
+    let b = known.element-bytes.value in
+    let v = known.args.v in
+    let same : known.args.self ≡ bytes = known.fields_of-self.is ∙ known.fields_of-self-field-0.is in
+    let here : b ≡ at known.args.self 6 =
+      sym (item_is bytes 6 b known.element-bytes.is) ∙ ap (λ it. at it 6) (sym same) in
+    let changed : bit_or (known.number_of.result * 2 ^ 4 % 2 ^ 8) (bit_and b 15)
+        ≡ number_of v * 16 + at known.args.self 6 % 16 =
+      ap (λ n. bit_or (n * 2 ^ 4 % 2 ^ 8) (bit_and b 15)) known.number_of.ensures.value ∙ version_byte v b
+      ∙ ap (λ it. number_of v * 16 + it % 16) here in
+      λ j. set (sym same j) 6 (changed j)
+
+pub builder-marked-returns {𝓁} : builder-marked-returns-goal {𝓁}
+builder-marked-returns known =
+    let bytes = known.args.bytes in
+    let size = known.ranges.bytes-length in
+      known.to_array.ensures.value ∙ known.bitor.ensures.value
+      ∙ (λ j. zip_with bit_or
+          ((known.bitand.ensures.value ∙ ap (zip_with bit_and bytes) known.from_array.ensures.value) j)
+          ((known.from_array-marks.ensures.value ∙ ap marks known.number_of.ensures.value) j))
+      ∙ marked_is known.args.version bytes size
+          (bytes_at bytes (all_bytes bytes λ i below. known.ranges.bytes-lanes i (omega (below, size))))
+
+-- ---- The texts are UTF-8
+
+simple-lower-is {𝓁} : (known : needs.fmt-impl-Simple-encode_lower-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ simple false known.as_bytes.result.now
+simple-lower-is known =
+    front_is (simple false known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 32 (length-simple false known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.simple.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Simple-encode_lower-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Simple-encode_lower-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Simple-encode_lower-from_utf8_unchecked-requires known =
+    simple-utf8 false known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (simple-lower-is known)
+
+simple-upper-is {𝓁} : (known : needs.fmt-impl-Simple-encode_upper-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ simple true known.as_bytes.result.now
+simple-upper-is known =
+    front_is (simple true known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 32 (length-simple true known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.simple.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Simple-encode_upper-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Simple-encode_upper-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Simple-encode_upper-from_utf8_unchecked-requires known =
+    simple-utf8 true known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (simple-upper-is known)
+
+hyphenated-lower-is {𝓁} : (known : needs.fmt-impl-Hyphenated-encode_lower-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ hyphenated false known.as_bytes.result.now
+hyphenated-lower-is known =
+    front_is (hyphenated false known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 36 (length-hyphenated false known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.hyphenated.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Hyphenated-encode_lower-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Hyphenated-encode_lower-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Hyphenated-encode_lower-from_utf8_unchecked-requires known =
+    hyphenated-utf8 false known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (hyphenated-lower-is known)
+
+hyphenated-upper-is {𝓁} : (known : needs.fmt-impl-Hyphenated-encode_upper-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ hyphenated true known.as_bytes.result.now
+hyphenated-upper-is known =
+    front_is (hyphenated true known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 36 (length-hyphenated true known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.hyphenated.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Hyphenated-encode_upper-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Hyphenated-encode_upper-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Hyphenated-encode_upper-from_utf8_unchecked-requires known =
+    hyphenated-utf8 true known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (hyphenated-upper-is known)
+
+urn-lower-is {𝓁} : (known : needs.fmt-impl-Urn-encode_lower-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ urn false known.as_bytes.result.now
+urn-lower-is known =
+    front_is (urn false known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 45 (length-urn false known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.urn.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Urn-encode_lower-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Urn-encode_lower-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Urn-encode_lower-from_utf8_unchecked-requires known =
+    urn-utf8 false known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (urn-lower-is known)
+
+urn-upper-is {𝓁} : (known : needs.fmt-impl-Urn-encode_upper-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ urn true known.as_bytes.result.now
+urn-upper-is known =
+    front_is (urn true known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 45 (length-urn true known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.urn.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Urn-encode_upper-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Urn-encode_upper-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Urn-encode_upper-from_utf8_unchecked-requires known =
+    urn-utf8 true known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (urn-upper-is known)
+
+braced-lower-is {𝓁} : (known : needs.fmt-impl-Braced-encode_lower-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ braced false known.as_bytes.result.now
+braced-lower-is known =
+    front_is (braced false known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 38 (length-braced false known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.braced.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Braced-encode_lower-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Braced-encode_lower-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Braced-encode_lower-from_utf8_unchecked-requires known =
+    braced-utf8 false known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (braced-lower-is known)
+
+braced-upper-is {𝓁} : (known : needs.fmt-impl-Braced-encode_upper-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ braced true known.as_bytes.result.now
+braced-upper-is known =
+    front_is (braced true known.as_bytes.result.now) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+      known.split_at.result.0.now 38 (length-braced true known.as_bytes.result.now known.as_bytes.range-length)
+      (known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.braced.ensures.value))
+      known.split_at.ensures.front
+
+pub fmt-impl-Braced-encode_upper-from_utf8_unchecked-requires {𝓁}
+    : needs.fmt-impl-Braced-encode_upper-from_utf8_unchecked-requires-goal {𝓁}
+fmt-impl-Braced-encode_upper-from_utf8_unchecked-requires known =
+    braced-utf8 true known.as_bytes.result.now known.split_at.result.0.now
+      (each_byte known.as_bytes.result.now known.as_bytes.range-items) (braced-upper-is known)
+
+pub fmt-impl-Simple-encode_lower-returns-clause-text {𝓁}
+    : needs.fmt-impl-Simple-encode_lower-returns-clause-text-goal {𝓁}
+fmt-impl-Simple-encode_lower-returns-clause-text known =
+    let uuid = known.as_bytes.result.now in
+      known.from_utf8_unchecked.ensures.value
+      ∙ front_is (simple false uuid) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+          known.split_at.result.0.now 32 (length-simple false uuid known.as_bytes.range-length)
+          (known.split_at_mut.ensures.writes_back
+            ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.simple.ensures.value))
+          known.split_at.ensures.front
+      ∙ ap (simple false) (known.as_bytes.ensures.value ∙ sym known.fields_of-self!.is)
+
+pub fmt-impl-Simple-encode_upper-returns-clause-text {𝓁}
+    : needs.fmt-impl-Simple-encode_upper-returns-clause-text-goal {𝓁}
+fmt-impl-Simple-encode_upper-returns-clause-text known =
+    let uuid = known.as_bytes.result.now in
+      known.from_utf8_unchecked.ensures.value
+      ∙ front_is (simple true uuid) known.split_at_mut.result.1.new known.borrow-split_at_mut.new
+          known.split_at.result.0.now 32 (length-simple true uuid known.as_bytes.range-length)
+          (known.split_at_mut.ensures.writes_back
+            ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.simple.ensures.value))
+          known.split_at.ensures.front
+      ∙ ap (simple true) (known.as_bytes.ensures.value ∙ sym known.fields_of-self!.is)
+
+-- ---- What is wrong with a text
+
+pub why-group_at-loop-i-preserved {𝓁} : needs.why-group_at-loop-i-preserved-goal {𝓁}
+why-group_at-loop-i-preserved known =
+    let body = known.args.body.now in
+    let start = known.args.start in
+    let i = known.loop-i.i in
+    let c = known.element-body.value in
+    let rest = drop (i + 1) body in
+    let now = known.loop-i.invariant in
+    let grows : get_or (groups (drop i body)) 0 0 ≡ get_or (groups rest) 0 0 + 1 =
+      ap (λ it. get_or (groups it) 0 0) (step body i c known.element-body.is)
+      ∙ group_grows c rest known.if-body-ne45.is in
+      subst
+        (λ n. (start ≤ n) × (n ≤ length body)
+          × (get_or (groups (drop start body)) 0 0 ≡ n - start + get_or (groups (drop n body)) 0 0))
+        (sym known.i.is)
+        (omega (now.0), omega (known.if-i-len.is, known.len.ensures.value), omega (now.0, now.2, grows))
+
+pub why-group_at-returns {𝓁} : needs.why-group_at-returns-goal {𝓁}
+why-group_at-returns known =
+    let body = known.args.body.now in
+    let i = known.loop-i.i in
+    let now = known.loop-i.invariant in
+    let no_more : get_or (groups (drop i body)) 0 0 ≡ 0 =
+      group_ends (drop i body)
+        (elim known.not-then-i-len.branch [
+          | inl way ↦ inl (nothing_left body i (omega (way.if-i-len.is, known.len.ensures.value)))
+          | inr way ↦
+            inr (drop (i + 1) body,
+              step body i way.element-body.value way.element-body.is
+              ∙ ap (λ c. c ∷ drop (i + 1) body) way.if-body-ne45.is)
+        ]) in
+      omega only (now.2, no_more)
+
+pub why-blamed-overflow_add-count {𝓁} : needs.why-blamed-overflow_add-count-goal {𝓁}
+why-blamed-overflow_add-count known =
+    omega (known.loop-i.invariant.2, few_groups known.args.body.now, known.requires, known.wide_words.address_space)
+
+pub why-blamed-split_at-allowed {𝓁} : needs.why-blamed-split_at-allowed-goal {𝓁}
+why-blamed-split_at-allowed known bad =
+    absurd (bad (border known.args.body.now known.loop-i.i known.loop-i.invariant.0 known.loop-i.invariant.3))
+
+pub why-blamed-returns-then-not-is_ascii_hexdigit {𝓁} : needs.why-blamed-returns-then-not-is_ascii_hexdigit-goal {𝓁}
+why-blamed-returns-then-not-is_ascii_hexdigit known =
+    let body = known.args.body.now in
+    let i = known.loop-i.i in
+    let c = known.element-bytes.value in
+    let rest = drop (i + 1) body in
+    let here : drop i body ≡ c ∷ rest =
+      step body i c (ap (λ it. get_elem? it i) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes.is) in
+    let left : known.chars.result ≡ drop i body = known.chars.ensures.same ∙ known.split_at.ensures.rest in
+    let strange : stranger 0 body ≡ some i =
+      known.loop-i.invariant.1 ∙ ap (stranger i) here
+      ∙ stranger_here i c rest known.if-c-eq45.is
+          (sym known.is_ascii_hexdigit.ensures.value ∙ known.if-not-is_ascii_hexdigit.is) in
+      elim known.match-next.branch [
+        | inl way ↦
+          way.value-is
+          ∙ ap (λ it. ParseChar it (known.args.start + i))
+              (sym (ap first_character (sym left)
+                ∙ character_read known.chars.result known.borrow-next.new way.in-Some.field-0
+                    (subst (λ it. Takes IsFirst known.chars.result it known.borrow-next.new) way.in-Some.is
+                      known.next.ensures.value.lower)))
+          ∙ sym (blamed_character known.args.size known.args.start known.args.has_hyphens body i strange)
+        | inr way ↦
+          absurd (character_missing known.chars.result known.borrow-next.new c rest (left ∙ here)
+            (subst (λ it. Takes IsFirst known.chars.result it known.borrow-next.new) way.in-None.is
+              known.next.ensures.value.lower))
+      ]
+
+pub why-blamed-loop-i-preserved {𝓁} : needs.why-blamed-loop-i-preserved-goal {𝓁}
+why-blamed-loop-i-preserved known =
+    let body = known.args.body.now in
+    let i = known.loop-i.i in
+    let c = known.element-bytes.value in
+    let rest = drop (i + 1) body in
+    let now = known.loop-i.invariant in
+    let here : drop i body ≡ c ∷ rest =
+      step body i c (ap (λ it. get_elem? it i) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes.is) in
+    let fine : (c ≡ 45) ⊎ (is_ascii_hexdigit c ≡ true) =
+      elim known.if-c-eq45.branch [
+        | inl way ↦ inl way.if-c-eq45.is
+        | inr way ↦ inr (sym way.is_ascii_hexdigit.ensures.value ∙ way.if-not-is_ascii_hexdigit.is)
+      ] in
+    let count : known.if-c-eq45.count + length (groups rest) ≡ length (groups body) + 1 =
+      let before : known.loop-i.count + length (groups (c ∷ rest)) ≡ length (groups body) + 1 =
+        ap (λ it. known.loop-i.count + length (groups it)) (sym here) ∙ now.2 in
+        elim known.if-c-eq45.branch [
+          | inl way ↦ omega (way.count-is, way.count.is, one_more_group c rest way.if-c-eq45.is, before)
+          | inr way ↦ omega (way.count-is, same_groups c rest way.if-c-eq45.is, before)
+        ] in
+      subst
+        (λ n. let left = drop n body in
+          (n ≤ length body)
+          × (stranger 0 body ≡ stranger n left)
+          × (known.if-c-eq45.count + length (groups left) ≡ length (groups body) + 1)
+          × IsUtf8 left)
+        (sym known.i.is)
+        (omega (known.loop-i-test.is, known.len.ensures.value, ap length known.as_bytes-bytes.ensures.same),
+          now.1 ∙ ap (stranger i) here ∙ none_strange i c rest fine,
+          count,
+          after_ascii c rest (ascii_here c fine) (subst IsUtf8 here now.3))
+
+pub why-blamed-returns-then-not-has_hyphens {𝓁} : needs.why-blamed-returns-then-not-has_hyphens-goal {𝓁}
+why-blamed-returns-then-not-has_hyphens known =
+    let body = known.args.body.now in
+    let past : length body ≤ known.loop-i.i =
+      omega (known.loop-i-test.is, known.len.ensures.value, ap length known.as_bytes-bytes.ensures.same) in
+    let end =
+      ended body known.loop-i.i known.loop-i.count past known.loop-i.invariant.1 known.loop-i.invariant.2 in
+      sym (blamed_groups known.args.size known.args.start known.args.has_hyphens body 1 end.0
+        (end.1 ∙ known.if-count-eq1.is)
+        ∙ rw known.if-not-has_hyphens.is refl)
+
+other_start : (size n a b : ℕ) → size ≢ n → cond (eqb size n) a b ≡ b
+other_start size n a b other = rw (let it : eqb size n ≡ false = grind in it) refl
+
+counted_groups : (count size : ℕ) (has_hyphens : Bool) (found : error-ErrorKind)
+    → (count ≢ 1) ⊎ (has_hyphens ≡ true)
+    → cond (eqb count 1 && not has_hyphens) (ParseLength size) found ≡ found
+counted_groups count size has_hyphens found way = grind_qf
+
+pub why-blamed-returns-then-count-ne5 {𝓁} : needs.why-blamed-returns-then-count-ne5-goal {𝓁}
+why-blamed-returns-then-count-ne5 known =
+    let body = known.args.body.now in
+    let count = known.loop-i.count in
+    let past : length body ≤ known.loop-i.i =
+      omega (known.loop-i-test.is, known.len.ensures.value, ap length known.as_bytes-bytes.ensures.same) in
+    let end = ended body known.loop-i.i count past known.loop-i.invariant.1 known.loop-i.invariant.2 in
+    let way : (count ≢ 1) ⊎ (known.args.has_hyphens ≡ true) =
+      elim known.not-then-count-eq1.branch [
+        | inl way ↦ inl way.if-count-eq1.is
+        | inr way ↦ inr way.if-not-has_hyphens.is
+      ] in
+    let other : eqb count 5 ≡ false = grind only (known.if-count-ne5.is) in
+      sym (blamed_groups known.args.size known.args.start known.args.has_hyphens body count end.0 end.1
+        ∙ counted_groups count known.args.size known.args.has_hyphens _ way
+        ∙ rw other refl)
+
+pub why-blamed-returns-then-len-wanted {𝓁} : needs.why-blamed-returns-then-len-wanted-goal {𝓁}
+why-blamed-returns-then-len-wanted known =
+    let body = known.args.body.now in
+    let start = known.args.start in
+    let group = known.loop-group.group in
+    let place = known.loop-group.at in
+    let sizes = groups (drop place body) in
+    let now = known.loop-group.invariant in
+    let size : known.group_at-len.result ≡ get_or sizes 0 0 =
+      known.group_at-len.ensures.value
+      ∙ ap (λ it. get_or (groups (drop place it)) 0 0) known.as_bytes-bytes.ensures.same in
+    let wanted_is : known.if-group-eq0.wanted ≡ want group =
+      elim known.if-group-eq0.branch [
+        | inl way ↦ way.wanted-is ∙ ap want (sym way.if-group-eq0.is)
+        | inr way ↦ way.wanted-is ∙ sym (want_later group way.if-group-eq0.is)
+      ] in
+    let past : length body ≤ known.loop-i.i =
+      omega (known.loop-i-test.is, known.len.ensures.value, ap length known.as_bytes-bytes.ensures.same) in
+    let end = ended body known.loop-i.i known.loop-i.count past known.loop-i.invariant.1 known.loop-i.invariant.2 in
+    let wrong : (group ≡ 4) ⊎ (known.group_at-len.result ≢ want group) =
+      elim known.after-if-group-eq4-2.branch [
+        | inl way ↦ inl way.if-group-eq4.is
+        | inr way ↦ inr λ same. way.if-len-wanted.is (same ∙ sym wanted_is)
+      ] in
+      sym (blamed_five known.args.size start known.args.has_hyphens body known.loop-i.count end.0 end.1
+          known.if-count-ne5.is
+        ∙ now.3 ∙ wrong_here group (start + place) known.group_at-len.result sizes now.0 omega size wrong)
+
+pub why-blamed-loop-group-preserved {𝓁} : needs.why-blamed-loop-group-preserved-goal {𝓁}
+why-blamed-loop-group-preserved known =
+    let body = known.args.body.now in
+    let start = known.args.start in
+    let group = known.loop-group.group in
+    let place = known.loop-group.at in
+    let len = known.group_at-len.result in
+    let sizes = groups (drop place body) in
+    let now = known.loop-group.invariant in
+    let size : get_or sizes 0 0 ≡ len =
+      sym (known.group_at-len.ensures.value
+        ∙ ap (λ it. get_or (groups (drop place it)) 0 0) known.as_bytes-bytes.ensures.same) in
+    let small : group < 4 = omega only (now.0, known.if-group-eq4.is) in
+    let wanted : len ≡ want group =
+      known.if-len-wanted.is
+      ∙ elim known.if-group-eq0.branch [
+          | inl way ↦ way.wanted-is ∙ ap want (sym way.if-group-eq0.is)
+          | inr way ↦ way.wanted-is ∙ sym (want_later group way.if-group-eq0.is)
+        ] in
+    let next = next_group (drop place body) (omega only (now.2, small)) in
+    let place_is : place + (want group + 1) ≡ known.at.result = omega (known.at.is, wanted) in
+    let later = groups (drop (place + (want group + 1)) body) in
+    let split : sizes ≡ want group ∷ later =
+      next.0
+      ∙ (λ j. (size ∙ wanted) j ∷ groups (drop ((size ∙ wanted) j + 1) (drop place body)))
+      ∙ ap (λ it. want group ∷ groups it) (drop-drop (want group + 1) place body) in
+    let inside : place + (want group + 1) ≤ length body =
+      omega (next.1, size, wanted, length-drop place body, now.1) in
+    let count : length later + (group + 1) ≡ 5 = omega (ap length split, now.2) in
+    let same : wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)
+        ≡ wrong_group (group + 1) (start + (place + (want group + 1))) (drop (group + 1) [ 8, 4, 4, 4 ]) later =
+      now.3 ∙ ap (wrong_group group (start + place) (drop group [ 8, 4, 4, 4 ])) split
+      ∙ right_here group (start + place) later small
+      ∙ ap (λ n. wrong_group (group + 1) n (drop (group + 1) [ 8, 4, 4, 4 ]) later)
+          (let it : start + place + want group + 1 ≡ start + (place + (want group + 1)) = omega in it) in
+      subst
+        (λ n. (n ≤ 4)
+          × (known.at.result ≤ length body)
+          × (length (groups (drop known.at.result body)) + n ≡ 5)
+          × (wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)
+            ≡ wrong_group n (start + known.at.result) (drop n [ 8, 4, 4, 4 ]) (groups (drop known.at.result body))))
+        (sym known.group.is)
+        (subst
+          (λ n. (group + 1 ≤ 4)
+            × (n ≤ length body)
+            × (length (groups (drop n body)) + (group + 1) ≡ 5)
+            × (wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)
+              ≡ wrong_group (group + 1) (start + n) (drop (group + 1) [ 8, 4, 4, 4 ]) (groups (drop n body))))
+          place_is (omega only small, inside, count, same))
+
+pub why-why-split_at-body-allowed {𝓁} : needs.why-why-split_at-body-allowed-goal {𝓁}
+why-why-split_at-body-allowed known bad =
+    let text = known.args.text.now in
+    let size = known.len-size.result in
+    let c = known.element-bytes.value in
+    let rest = drop (0 + 1) text in
+    let here : text ≡ c ∷ rest =
+      step text 0 c (ap (λ it. get_elem? it 0) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes.is) in
+    let fine : IsUtf8 rest =
+      after_ascii c rest (omega only (known.if-bytes-eq123.is))
+        (subst IsUtf8 here known.as_bytes-bytes.ensures.is_utf8) in
+    let long : 2 ≤ size =
+      two_braces text size c known.element-bytes-2.value known.len-size.ensures.value known.if-size-eq0.is
+        (ap (λ it. get_elem? it 0) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes.is)
+        (ap (λ it. get_elem? it (size - 1)) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes-2.is)
+        known.if-bytes-eq123.is known.if-bytes-eq125.is in
+      absurd (bad (subst (λ it. IsBoundary it 1) (sym known.split_at.ensures.front)
+        (border-take text (size - 1) 1 (omega (length-take (size - 1) text, long, known.len-size.ensures.value))
+          (border text 1 (omega (long, known.len-size.ensures.value)) fine))))
+
+pub why-why-returns-then-bytes-eq125 {𝓁} : needs.why-why-returns-then-bytes-eq125-goal {𝓁}
+why-why-returns-then-bytes-eq125 known =
+    let text = known.args.text.now in
+    let size = known.len-size.result in
+    let bytes = known.as_bytes-bytes.result.now in
+    let same : bytes ≡ text = known.as_bytes-bytes.ensures.same in
+    let long : size ≡ length text = known.len-size.ensures.value in
+    let braces : has_braces text ≡ true =
+      braces_there text
+        (ap (λ it. at it 0) (sym same) ∙ item_is bytes 0 known.element-bytes.value known.element-bytes.is
+          ∙ known.if-bytes-eq123.is)
+        ((λ j. at (sym same j) (sym long j - 1))
+          ∙ item_is bytes (size - 1) known.element-bytes-2.value known.element-bytes-2.is
+          ∙ known.if-bytes-eq125.is) in
+    let start : known.if-size-eq38.value ≡ cond (eqb size 38) 0 1 =
+      elim known.if-size-eq38.branch [
+        | inl way ↦ way.value-is ∙ rw way.if-size-eq38.is refl
+        | inr way ↦ way.value-is ∙ sym (other_start size 38 0 1 way.if-size-eq38.is)
+      ] in
+    let body : known.split_at-body.result.1.now ≡ part 1 (size - 2) text =
+      known.split_at-body.ensures.rest ∙ ap (drop 1) known.split_at.ensures.front ∙ drop-take 1 (size - 1) text
+      ∙ ap (λ n. take n (drop 1 text)) (let it : size - 1 - 1 ≡ size - 2 = omega in it) in
+      known.blamed-then-bytes-eq125.ensures.value
+      ∙ (λ j. blamed size (start j) true (body j))
+      ∙ ap (λ n. blamed n (cond (eqb n 38) 0 1) true (part 1 (n - 2) text)) long
+      ∙ sym (why_braced text (subst (λ n. n ≢ 0) long known.if-size-eq0.is) (omega (known.if-size-gt45.is, long))
+          (subst (λ n. n ≢ 36) long known.if-size-eq36.is) braces)
+
+pub why-why-split_at-then-has_prefix-allowed {𝓁} : needs.why-why-split_at-then-has_prefix-allowed-goal {𝓁}
+why-why-split_at-then-has_prefix-allowed known bad =
+    let text = known.args.text.now in
+    let is : has_prefix text ≡ true =
+      ap has_prefix (sym known.as_bytes-bytes.ensures.same) ∙ sym known.has_prefix.ensures.value
+      ∙ known.if-has_prefix.is in
+    let it = starts-ascii prefix text prefix-ascii is known.as_bytes-bytes.ensures.is_utf8 in
+      absurd (bad (border text 9 it.0 it.1))
+
+pub why-why-returns {𝓁} : needs.why-why-returns-goal {𝓁}
+why-why-returns known =
+    let text = known.args.text.now in
+    let size = known.len-size.result in
+    let bytes = known.as_bytes-bytes.result.now in
+    let same : bytes ≡ text = known.as_bytes-bytes.ensures.same in
+    let long : size ≡ length text = known.len-size.ensures.value in
+    let first : at text 0 ≡ known.element-bytes.value =
+      ap (λ it. at it 0) (sym same) ∙ item_is bytes 0 known.element-bytes.value known.element-bytes.is in
+    let bare : has_braces text ≡ false =
+      braces_missing text
+        (elim known.not-then-bytes-eq123.branch [
+          | inl way ↦ inl λ is. way.if-bytes-eq123.is (sym first ∙ is)
+          | inr way ↦
+            let last : at text (length text - 1) ≡ way.element-bytes-2.value =
+              (λ j. at (sym same j) (sym long j - 1))
+              ∙ item_is bytes (size - 1) way.element-bytes-2.value way.element-bytes-2.is in
+              inr λ is. way.if-bytes-eq125.is (sym last ∙ is)
+        ]) in
+      known.blamed-2.ensures.value ∙ ap (λ n. blamed n 0 false text) long
+      ∙ sym (why_plain text (subst (λ n. n ≢ 0) long known.if-size-eq0.is) (omega (known.if-size-gt45.is, long))
+          (subst (λ n. n ≢ 36) long known.if-size-eq36.is) bare
+          (ap has_prefix (sym same) ∙ sym known.has_prefix.ensures.value ∙ known.if-has_prefix.is))

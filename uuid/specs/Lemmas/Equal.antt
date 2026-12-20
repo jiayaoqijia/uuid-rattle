@@ -1,0 +1,22 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Equal UUIDs are the same.
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+from Rattle.core.specs.Traits.Cmp use Equal, is_eq, text_cmp
+from Rattle.uuid.specs use equal
+from Rattle.uuid.specs.Lemmas.Numbers use alike
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+order_self : (list : List ℕ) → text_cmp list list ≡ Equal
+order_self [] = refl
+order_self (x ∷ list) = rw (alike x) (order_self list)
+
+pub equal_is : (one other : List ℕ) → (equal one other ≡ true) ↔ (one ≡ other)
+equal_is one other =
+    (hash_laws.same_text one other, λ same. ap (equal one) (sym same) ∙ ap is_eq (order_self one))

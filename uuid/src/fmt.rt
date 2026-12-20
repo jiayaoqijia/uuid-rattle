@@ -1,0 +1,206 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The four texts of a UUID. Each form is a type, which writes to a buffer or by `Display`.
+
+use crate::{Uuid, write};
+use std::fmt::{self, Debug, Display, Formatter, LowerHex, UpperHex};
+use std::marker::Model;
+
+/// `67e55044-10b1-426f-9247-bb680e5fe0c8`
+#[derive(Clone, Copy)]
+pub struct Hyphenated(Uuid);
+
+impl Model for Hyphenated {
+    ghost Value = { List ℕ };
+    ghost Hyphenated = { λ uuid. uuid };
+}
+
+/// `67e5504410b1426f9247bb680e5fe0c8`
+#[derive(Clone, Copy)]
+pub struct Simple(Uuid);
+
+impl Model for Simple {
+    ghost Value = { List ℕ };
+    ghost Simple = { λ uuid. uuid };
+}
+
+/// `urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8`
+#[derive(Clone, Copy)]
+pub struct Urn(Uuid);
+
+impl Model for Urn {
+    ghost Value = { List ℕ };
+    ghost Urn = { λ uuid. uuid };
+}
+
+/// `{67e55044-10b1-426f-9247-bb680e5fe0c8}`
+#[derive(Clone, Copy)]
+pub struct Braced(Uuid);
+
+impl Model for Braced {
+    ghost Value = { List ℕ };
+    ghost Braced = { λ uuid. uuid };
+}
+
+macro_rules! forms {
+    ($($Form:ident $length:literal $text:ident $spec:path;)*) => {$(
+
+        impl $Form {
+            /// How many bytes the text has.
+            pub const LENGTH: usize = $length;
+
+            #[inline]
+            pub const fn from_uuid(uuid: Uuid) -> $Form
+                ensures { result ≡ uuid }
+            {
+                $Form(uuid)
+            }
+
+            #[inline]
+            pub const fn as_uuid(&self) -> &Uuid
+                ensures { result.now ≡ self.now }
+            {
+                &self.0
+            }
+
+            #[inline]
+            pub const fn into_uuid(self) -> Uuid
+                ensures { result ≡ self }
+            {
+                self.0
+            }
+
+            /// Writes the text to the start of the buffer, with digits in lower case. The rest stays as it was.
+            #[inline]
+            pub fn encode_lower<'a>(&self, buffer: &'a mut [u8]) -> &'a str
+                requires { $length ≤ length buffer.old }
+                ensures text { result.now ≡ $spec false self.now }
+                ensures written { buffer.new ≡ $spec false self.now ++ drop $length buffer.old }
+            {
+                write::$text(false, self.0.as_bytes(), buffer.split_at_mut($length).0);
+                let whole: &'a [u8] = buffer;
+                unsafe { str::from_utf8_unchecked(whole.split_at($length).0) }
+            }
+
+            /// The same with digits in upper case.
+            #[inline]
+            pub fn encode_upper<'a>(&self, buffer: &'a mut [u8]) -> &'a str
+                requires { $length ≤ length buffer.old }
+                ensures text { result.now ≡ $spec true self.now }
+                ensures written { buffer.new ≡ $spec true self.now ++ drop $length buffer.old }
+            {
+                write::$text(true, self.0.as_bytes(), buffer.split_at_mut($length).0);
+                let whole: &'a [u8] = buffer;
+                unsafe { str::from_utf8_unchecked(whole.split_at($length).0) }
+            }
+        }
+
+        impl Uuid {
+            #[inline]
+            pub const fn $text(self) -> $Form
+                ensures { result ≡ self }
+            {
+                $Form(self)
+            }
+        }
+
+        impl From<Uuid> for $Form {
+            ghost from_gives = { λ uuid result. result ≡ uuid };
+
+            #[inline]
+            fn from(uuid: Uuid) -> $Form {
+                $Form(uuid)
+            }
+        }
+
+        impl From<$Form> for Uuid {
+            ghost from_gives = { λ form result. result ≡ form };
+
+            #[inline]
+            fn from(form: $Form) -> Uuid {
+                form.0
+            }
+        }
+
+        /// In lower case. Like the Rust crate, it doesn't pad.
+        impl Display for $Form {
+            ghost shows = { λ uuid. Some (specs.exactly ($spec false uuid)) };
+
+            #[inline]
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                f.write_str(self.encode_lower(&mut [0; $length]))
+            }
+        }
+
+        impl LowerHex for $Form {
+            ghost shows = { λ uuid. Some (specs.exactly ($spec false uuid)) };
+
+            #[inline]
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                f.write_str(self.encode_lower(&mut [0; $length]))
+            }
+        }
+
+        impl UpperHex for $Form {
+            ghost shows = { λ uuid. Some (specs.exactly ($spec true uuid)) };
+
+            #[inline]
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                f.write_str(self.encode_upper(&mut [0; $length]))
+            }
+        }
+    )*};
+}
+
+forms! {
+    Hyphenated 36 hyphenated specs::hyphenated;
+    Simple 32 simple specs::simple;
+    Urn 45 urn specs::urn;
+    Braced 38 braced specs::braced;
+}
+
+impl Uuid {
+    /// A buffer that is long enough for each form.
+    #[inline]
+    pub const fn encode_buffer() -> [u8; 45]
+        ensures { result ≡ specs.replicate 45 0 }
+    {
+        [0; 45]
+    }
+}
+
+/// The hyphenated form in lower case.
+impl Display for Uuid {
+    ghost shows = { λ uuid. Some (specs.exactly (specs.hyphenated false uuid)) };
+
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(&self.hyphenated(), f)
+    }
+}
+
+impl Debug for Uuid {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(&self.hyphenated(), f)
+    }
+}
+
+impl LowerHex for Uuid {
+    ghost shows = { λ uuid. Some (specs.exactly (specs.hyphenated false uuid)) };
+
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        LowerHex::fmt(&self.hyphenated(), f)
+    }
+}
+
+impl UpperHex for Uuid {
+    ghost shows = { λ uuid. Some (specs.exactly (specs.hyphenated true uuid)) };
+
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        UpperHex::fmt(&self.hyphenated(), f)
+    }
+}

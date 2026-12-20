@@ -1,0 +1,205 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Bytes in network order and the numbers that they stand for.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp, text_cmp
+from Rattle.uuid.specs use AreBytes, big_endian, of_big_endian
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append
+from native.Nat use
+    div-div-eq-div-mul, div-eq_of_lt, mod-add-div', mod-eq_of_lt, mod-lt, mul-add-div_right, mul-add-mod_self_right,
+    mul-le-mul_right, mul_assoc, mul_comm, one-le-pow, pow-add, pow-suc, suc-mul
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub each_byte : (list : List ℕ) → ((i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256) → AreBytes list
+each_byte [] _ = tt
+each_byte (x ∷ list) small = (small 0 x refl, each_byte list (λ i byte is. small (suc i) byte is))
+
+-- The definition counts bits, and the place of a byte counts bytes.
+pow-bytes : (n : ℕ) → 2 ^ (8 * n) ≡ 256 ^ n
+pow-bytes zero = refl
+pow-bytes (suc n) =
+    let more : 8 * suc n ≡ 8 * n + 8 = omega in
+      ap (λ m. 2 ^ m) more ∙ pow-add 2 (8 * n) 8 ∙ ap (λ p. p * 2 ^ 8) (pow-bytes n) ∙ sym (pow-suc 256 n)
+
+positive : (n : ℕ) → 0 < 256 ^ n
+positive n = one-le-pow n 256 omega
+
+pub length-big_endian : (n x : ℕ) → length (big_endian n x) ≡ n
+length-big_endian zero x = refl
+length-big_endian (suc n) x = ap suc (length-big_endian n x)
+
+pub big_endian-bytes : (n x : ℕ) → AreBytes (big_endian n x)
+big_endian-bytes zero x = tt
+big_endian-bytes (suc n) x = (omega, big_endian-bytes n x)
+
+below-power : (b p r : ℕ) → b < 256 → r < p → b * p + r < p * 256
+below-power b p r small less =
+    let whole : b * p ≤ 255 * p = mul-le-mul_right p (let it : b ≤ 255 = omega in it) in omega (whole, less)
+
+pub number-below : (list : List ℕ) → AreBytes list → of_big_endian list < 256 ^ length list
+number-below [] _ = omega
+number-below (b ∷ list) fine =
+    rw (pow-suc 256 (length list))
+      (below-power b (256 ^ length list) (of_big_endian list) fine.0 (number-below list fine.1))
+
+digits-together : (x p : ℕ) → 0 < p → x / p % 256 * p + x % p ≡ x % (p * 256)
+digits-together x p above =
+    let q = x / p in
+    let r = x % p in
+    let whole : q / 256 * (p * 256) + (q % 256 * p + r) ≡ x =
+      ap (λ n. n + (q % 256 * p + r)) (ap (λ n. q / 256 * n) (mul_comm p 256) ∙ sym (mul_assoc (q / 256) 256 p))
+      ∙ gather (q / 256 * 256) (q % 256) p r
+      ∙ ap (λ n. n * p + r) (let it : q / 256 * 256 + q % 256 ≡ q = omega in it)
+      ∙ (let it : q * p + r ≡ r + q * p = omega in it) ∙ mod-add-div' x p in
+    let small : q % 256 * p + r < p * 256 = below-power (q % 256) p r omega (mod-lt x above) in
+      sym (mod-eq_of_lt small)
+      ∙ sym (mul-add-mod_self_right (q / 256) (p * 256) (q % 256 * p + r))
+      ∙ ap (λ n. n % (p * 256)) whole
+  where
+    gather : (a b p r : ℕ) → a * p + (b * p + r) ≡ (a + b) * p + r
+    gather a b p r = grind
+
+-- Only the low bytes are kept.
+pub of_big_endian-big_endian : (n x : ℕ) → of_big_endian (big_endian n x) ≡ x % 256 ^ n
+of_big_endian-big_endian zero x = omega
+of_big_endian-big_endian (suc n) x =
+    (λ j. x / pow-bytes n j % 256 * 256 ^ length-big_endian n x j + of_big_endian-big_endian n x j)
+    ∙ digits-together x (256 ^ n) (positive n)
+    ∙ ap (λ p. x % p) (sym (pow-suc 256 n))
+
+pub big_endian-low : (n x y : ℕ) → big_endian n (x * 256 ^ n + y) ≡ big_endian n y
+big_endian-low zero x y = refl
+big_endian-low (suc n) x y =
+    let p = 256 ^ n in
+    let same : x * 256 ^ suc n + y ≡ x * 256 * p + y =
+      ap (λ q. x * q + y) (pow-suc 256 n ∙ mul_comm p 256) ∙ ap (λ q. q + y) (sym (mul_assoc x 256 p)) in
+    let first : (x * 256 * p + y) / p % 256 ≡ y / p % 256 =
+      ap (λ q. q % 256) (mul-add-div_right (positive n) (x * 256) y) ∙ omega in
+      λ j.
+        (ap (λ q. q / 2 ^ (8 * n) % 256) same ∙ ap (λ q. (x * 256 * p + y) / q % 256) (pow-bytes n) ∙ first
+          ∙ ap (λ q. y / q % 256) (sym (pow-bytes n))) j
+        ∷ (ap (big_endian n) same ∙ big_endian-low n (x * 256) y) j
+
+pub big_endian-of_big_endian : (list : List ℕ) → AreBytes list → big_endian (length list) (of_big_endian list) ≡ list
+big_endian-of_big_endian [] _ = refl
+big_endian-of_big_endian (b ∷ list) fine =
+    let n = length list in
+    let p = 256 ^ n in
+    let r = of_big_endian list in
+    let first : (b * p + r) / 2 ^ (8 * n) % 256 ≡ b =
+      ap (λ q. (b * p + r) / q % 256) (pow-bytes n)
+      ∙ ap (λ q. q % 256) (mul-add-div_right (positive n) b r
+        ∙ ap (λ q. b + q) (div-eq_of_lt (number-below list fine.1)))
+      ∙ omega (fine.0) in
+      λ j. first j ∷ (big_endian-low n b r ∙ big_endian-of_big_endian list fine.1) j
+
+-- So bytes are the same if their numbers are.
+pub same_number : (one other : List ℕ) → AreBytes one → AreBytes other → length one ≡ length other
+    → of_big_endian one ≡ of_big_endian other
+    → one ≡ other
+same_number one other fine fine' size same =
+    sym (big_endian-of_big_endian one fine)
+    ∙ (λ j. big_endian (size j) (same j))
+    ∙ big_endian-of_big_endian other fine'
+
+-- A number in two halves.
+pub of_big_endian-append : (front back : List ℕ)
+    → of_big_endian (front ++ back) ≡ of_big_endian front * 256 ^ length back + of_big_endian back
+of_big_endian-append [] back = omega
+of_big_endian-append (b ∷ front) back =
+    (λ j. b * (ap (λ n. 256 ^ n) (length-append front back) ∙ pow-add 256 (length front) (length back)) j
+      + of_big_endian-append front back j)
+    ∙ gather b (256 ^ length front) (256 ^ length back) (of_big_endian front) (of_big_endian back)
+  where
+    gather : (b p q f r : ℕ) → b * (p * q) + (f * q + r) ≡ (b * p + f) * q + r
+    gather b p q f r = grind
+
+pub big_endian-append : (n m high low : ℕ) → low < 256 ^ m
+    → big_endian (n + m) (high * 256 ^ m + low) ≡ big_endian n high ++ big_endian m low
+big_endian-append zero m high low small =
+    ap (λ k. big_endian k (high * 256 ^ m + low)) (let it : 0 + m ≡ m = omega in it) ∙ big_endian-low m high low
+big_endian-append (suc n) m high low small =
+    let x = high * 256 ^ m + low in
+    let count : suc n + m ≡ suc (n + m) = omega in
+    let power : 2 ^ (8 * (n + m)) ≡ 256 ^ m * 256 ^ n =
+      pow-bytes (n + m) ∙ pow-add 256 n m ∙ mul_comm (256 ^ n) (256 ^ m) in
+    let none : high + 0 ≡ high = omega in
+    let left : x / 256 ^ m ≡ high =
+      mul-add-div_right (positive m) high low ∙ ap (λ q. high + q) (div-eq_of_lt small) ∙ none in
+    let first : x / 2 ^ (8 * (n + m)) % 256 ≡ high / 2 ^ (8 * n) % 256 =
+      ap (λ q. x / q % 256) power
+      ∙ ap (λ q. q % 256) (sym (div-div-eq-div-mul x (256 ^ m) (256 ^ n))
+        ∙ (λ j. left j / sym (pow-bytes n) j)) in
+      ap (λ k. big_endian k x) count ∙ λ j. first j ∷ big_endian-append n m high low small j
+
+-- ---- The order of bytes is the order of their numbers
+
+pub less : (x y : ℕ) → x < y → nat_cmp x y ≡ Less
+less x y it = rw (let test : ltb x y ≡ true = grind in test) refl
+
+greater : (x y : ℕ) → y < x → nat_cmp x y ≡ Greater
+greater x y it = rw (let test : ltb x y ≡ false = grind in test, let test : ltb y x ≡ true = grind in test) refl
+
+pub alike : (x : ℕ) → nat_cmp x x ≡ Equal
+alike x = rw (let test : ltb x x ≡ false = grind in test) refl
+
+shifted : (n x y : ℕ) → nat_cmp (n + x) (n + y) ≡ nat_cmp x y
+shifted n x y =
+    let cases : (x < y) ⊎ (y < x) ⊎ (x ≡ y) = omega in
+    elim cases [
+      | inl it ↦ less (n + x) (n + y) omega ∙ sym (less x y it)
+      | inr (inl it) ↦ greater (n + x) (n + y) omega ∙ sym (greater x y it)
+      | inr (inr it) ↦ rw it (alike (n + y) ∙ sym (alike y))
+    ]
+
+-- The first number decides, unless both are the same.
+pub in_halves : (p a b x y : ℕ) → x < p → y < p
+    → and_then (nat_cmp a b) (nat_cmp x y) ≡ nat_cmp (a * p + x) (b * p + y)
+in_halves p a b x y small small' =
+    let cases : (a < b) ⊎ (b < a) ⊎ (a ≡ b) = omega in
+    elim cases [
+      | inl it ↦ rw (less a b it) (sym (less (a * p + x) (b * p + y) (apart a b x y it small)))
+      | inr (inl it) ↦ rw (greater a b it) (sym (greater (a * p + x) (b * p + y) (apart b a y x it small')))
+      | inr (inr it) ↦ rw (it, alike b) (sym (shifted (b * p) x y))
+    ]
+  where
+    apart : (a b x y : ℕ) → a < b → x < p → a * p + x < b * p + y
+    apart a b x y it less =
+        let whole : suc a * p ≤ b * p = mul-le-mul_right p it in
+        let one : suc a * p ≡ a * p + p = suc-mul a p in
+          omega (whole, one, less)
+
+pub order-number : (one other : List ℕ) → AreBytes one → AreBytes other → length one ≡ length other
+    → text_cmp one other ≡ nat_cmp (of_big_endian one) (of_big_endian other)
+order-number [] [] _ _ _ = refl
+order-number [] (_ ∷ _) _ _ size = absurd omega
+order-number (_ ∷ _) [] _ _ size = absurd omega
+order-number (a ∷ one) (b ∷ other) fine fine' size =
+    let same : length other ≡ length one = omega in
+    let p = 256 ^ length one in
+      ap (and_then (nat_cmp a b)) (order-number one other fine.1 fine'.1 omega)
+      ∙ in_halves p a b (of_big_endian one) (of_big_endian other) (number-below one fine.1)
+          (subst (λ n. of_big_endian other < 256 ^ n) same (number-below other fine'.1))
+      ∙ ap (λ n. nat_cmp (a * p + of_big_endian one) (b * 256 ^ n + of_big_endian other)) (sym same)
+
+-- The same for the first bytes of two lists.
+pub order-append : (one other more more' : List ℕ) → length one ≡ length other
+    → text_cmp (one ++ more) (other ++ more') ≡ and_then (text_cmp one other) (text_cmp more more')
+order-append [] [] more more' _ = refl
+order-append [] (_ ∷ _) more more' size = absurd omega
+order-append (_ ∷ _) [] more more' size = absurd omega
+order-append (a ∷ one) (b ∷ other) more more' size =
+    ap (and_then (nat_cmp a b)) (order-append one other more more' omega)
+    ∙ regroup (nat_cmp a b) (text_cmp one other) (text_cmp more more')
+  where
+    regroup : (x y z : Ordering) → and_then x (and_then y z) ≡ and_then (and_then x y) z
+    regroup Less y z = refl
+    regroup Equal y z = refl
+    regroup Greater y z = refl

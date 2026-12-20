@@ -1,0 +1,12 @@
+{
+  "name": "uuid-rattle",
+  "version": "0.1.0",
+  "description": "Use uuid-rattle, proved UUIDs for Rattle: parsing and writing the four text forms, fields, versions and order, and new UUIDs of versions 4, 7 and 8 from your own random bytes.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/uuid-rattle",
+  "repository": "https://github.com/jiayaoqijia/uuid-rattle"
+}

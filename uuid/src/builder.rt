@@ -1,0 +1,140 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{Bytes, Uuid, Variant, Version};
+use core::simd::prelude::*;
+use std::marker::Model;
+
+/// Makes a UUID from bytes that the caller brings, and sets the bits of its version and variant.
+///
+/// Where the bytes should be random, the caller has to take care of that. Use a generator that nobody can guess, such
+/// as the operating system's. No contract here says anything of how good they are.
+#[derive(Clone, Copy)]
+pub struct Builder(Uuid);
+
+impl Model for Builder {
+    ghost Value = { List ℕ };
+    ghost Builder = { λ uuid. uuid };
+}
+
+impl Builder {
+    /// Starts with these bytes as they are.
+    #[inline]
+    pub const fn from_bytes(b: Bytes) -> Builder
+        ensures { result ≡ b }
+    {
+        Builder(Uuid(b))
+    }
+
+    /// Version 4: 16 random bytes, of which 122 bits are kept.
+    #[inline]
+    pub fn from_random_bytes(random_bytes: Bytes) -> Builder
+        ensures { result ≡ specs.marked types.Random random_bytes }
+    {
+        Builder(marked(u8x16::from_array(random_bytes), Version::Random))
+    }
+
+    /// Version 7: the time in milliseconds since the start of 1970, and ten bytes that are random or a counter. Only
+    /// the low 48 bits of the time are kept, which last until the year 10889.
+    #[inline]
+    pub fn from_unix_timestamp_millis(millis: u64, counter_random_bytes: &[u8; 10]) -> Builder
+        ensures { result ≡ specs.timed millis counter_random_bytes.now }
+    {
+        let (time, r) = (millis.to_be_bytes(), counter_random_bytes);
+        let bytes = [
+            time[2], time[3], time[4], time[5], time[6], time[7],
+            r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9],
+        ];
+        Builder(marked(u8x16::from_array(bytes), Version::SortRand))
+    }
+
+    /// Version 8: the caller says what the bytes mean.
+    #[inline]
+    pub fn from_custom_bytes(custom_bytes: Bytes) -> Builder
+        ensures { result ≡ specs.marked types.Custom custom_bytes }
+    {
+        Builder(marked(u8x16::from_array(custom_bytes), Version::Custom))
+    }
+
+    #[inline]
+    pub fn set_variant(&mut self, v: Variant)
+        ensures { self.new ≡ specs.with_variant v self.old }
+    {
+        *self = self.with_variant(v);
+    }
+
+    #[inline]
+    pub const fn with_variant(self, v: Variant) -> Builder
+        ensures { result ≡ specs.with_variant v self }
+    {
+        let mut bytes = self.0.0;
+        let byte = bytes[8];
+        bytes[8] = match v {
+            Variant::NCS => byte & 0x7f,
+            Variant::RFC4122 => byte & 0x3f | 0x80,
+            Variant::Microsoft => byte & 0x1f | 0xc0,
+            Variant::Future => byte | 0xe0,
+        };
+        Builder(Uuid(bytes))
+    }
+
+    #[inline]
+    pub fn set_version(&mut self, v: Version)
+        ensures { self.new ≡ specs.with_version v self.old }
+    {
+        *self = self.with_version(v);
+    }
+
+    #[inline]
+    pub const fn with_version(self, v: Version) -> Builder
+        ensures { result ≡ specs.with_version v self }
+    {
+        let mut bytes = self.0.0;
+        bytes[6] = number_of(v) << 4 | bytes[6] & 0x0f;
+        Builder(Uuid(bytes))
+    }
+
+    #[inline]
+    pub const fn as_uuid(&self) -> &Uuid
+        ensures { result.now ≡ self.now }
+    {
+        &self.0
+    }
+
+    #[inline]
+    pub const fn into_uuid(self) -> Uuid
+        ensures { result ≡ self }
+    {
+        self.0
+    }
+}
+
+#[inline]
+const fn number_of(v: Version) -> u8
+    ensures { result ≡ specs.number_of v }
+{
+    match v {
+        Version::Nil => 0,
+        Version::Mac => 1,
+        Version::Dce => 2,
+        Version::Md5 => 3,
+        Version::Random => 4,
+        Version::Sha1 => 5,
+        Version::SortMac => 6,
+        Version::SortRand => 7,
+        Version::Custom => 8,
+        Version::Max => 15,
+    }
+}
+
+/// All bits but the version's in byte 6 and the variant's in byte 8.
+const OTHERS: [u8; 16] = [255, 255, 255, 255, 255, 255, 15, 255, 63, 255, 255, 255, 255, 255, 255, 255];
+
+/// The bytes with the bits of this version and of the RFC's variant in place of those that were there.
+#[inline(always)]
+fn marked(bytes: u8x16, version: Version) -> Uuid
+    ensures { result ≡ specs.marked version bytes }
+{
+    let marks = u8x16::from_array([0, 0, 0, 0, 0, 0, number_of(version) << 4, 0, 128, 0, 0, 0, 0, 0, 0, 0]);
+    Uuid((bytes & u8x16::from_array(OTHERS) | marks).to_array())
+}

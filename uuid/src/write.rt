@@ -1,0 +1,72 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writing digits, all 32 at once.
+
+use core::simd::prelude::*;
+
+const LOWER: [u8; 16] = *b"0123456789abcdef";
+const UPPER: [u8; 16] = *b"0123456789ABCDEF";
+
+/// The digits of 16 bytes, in two halves.
+#[inline(always)]
+fn digits(is_upper: bool, uuid: &[u8; 16]) -> (u8x16, u8x16)
+    ensures { result.0 ++ result.1 ≡ specs.simple is_upper uuid.now }
+{
+    let table = u8x16::from_array(if is_upper { UPPER } else { LOWER });
+    let group = u8x16::from_array(*uuid);
+    let high = table.swizzle_dyn(group >> u8x16::splat(4));
+    let low = table.swizzle_dyn(group & u8x16::splat(15));
+    high.interleave(low)
+}
+
+/// Writes the 32 digits.
+#[inline(always)]
+pub(crate) fn simple(is_upper: bool, uuid: &[u8; 16], out: &mut [u8])
+    requires { length out.old ≡ 32 }
+    ensures { out.new ≡ specs.simple is_upper uuid.now }
+{
+    let (front, back) = digits(is_upper, uuid);
+    front.copy_to_slice(out.split_at_mut(0).1);
+    back.copy_to_slice(out.split_at_mut(16).1);
+}
+
+/// Writes the digits in groups, with hyphens.
+#[inline(always)]
+pub(crate) fn hyphenated(is_upper: bool, uuid: &[u8; 16], out: &mut [u8])
+    requires { length out.old ≡ 36 }
+    ensures { out.new ≡ specs.hyphenated is_upper uuid.now }
+{
+    let (front, back) = digits(is_upper, uuid);
+    let hyphens = u8x16::splat(b'-');
+    // Characters 0 to 15, 16 to 31, and 20 to 35. The last two write some of them twice.
+    let first = front.shuffle(hyphens, [0, 1, 2, 3, 4, 5, 6, 7, 16, 8, 9, 10, 11, 16, 12, 13]);
+    let middle = front.shuffle(back, [14, 15, 0, 16, 17, 18, 19, 0, 20, 21, 22, 23, 24, 25, 26, 27]);
+    let second = middle.shuffle(hyphens, [0, 1, 16, 3, 4, 5, 6, 16, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let third = back.shuffle(hyphens, [1, 2, 3, 16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    first.copy_to_slice(out.split_at_mut(0).1);
+    second.copy_to_slice(out.split_at_mut(16).1);
+    third.copy_to_slice(out.split_at_mut(20).1);
+}
+
+/// The same between braces.
+#[inline(always)]
+pub(crate) fn braced(is_upper: bool, uuid: &[u8; 16], out: &mut [u8])
+    requires { length out.old ≡ 38 }
+    ensures { out.new ≡ specs.braced is_upper uuid.now }
+{
+    out[0] = b'{';
+    hyphenated(is_upper, uuid, out.split_at_mut(1).1.split_at_mut(36).0);
+    out[37] = b'}';
+}
+
+/// The same after `urn:uuid:`.
+#[inline(always)]
+pub(crate) fn urn(is_upper: bool, uuid: &[u8; 16], out: &mut [u8])
+    requires { length out.old ≡ 45 }
+    ensures { out.new ≡ specs.urn is_upper uuid.now }
+{
+    let (prefix, rest) = out.split_at_mut(9);
+    prefix.copy_from_slice(b"urn:uuid:");
+    hyphenated(is_upper, uuid, rest);
+}

@@ -1,0 +1,113 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a text, all 32 digits at once.
+
+use core::simd::ToBytes;
+use core::simd::prelude::*;
+
+ghost { from std.List use zip_with };
+
+/// Which of the 32 digits are in each group.
+const FIRST: [u8; 32] = [
+    255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+const SECOND: [u8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+const THIRD: [u8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+const FOURTH: [u8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+const FIFTH: [u8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+];
+/// The low byte of each lane of 16 bits: eight at the front of the first half, and eight at the back of the other.
+const LOW_BYTES: [u8; 32] = [
+    0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6, 8, 10, 12, 14,
+];
+
+/// The UUID that a text stands for, in any of the four forms.
+#[inline]
+pub(crate) fn any(text: &[u8]) -> Option<[u8; 16]>
+    ensures { specs.Reads specs.IsTextOf text.now result }
+{
+    match text.len() {
+        36 => hyphenated(text),
+        32 => simple(text),
+        38 if text[0] == b'{' && text[37] == b'}' => hyphenated(text.split_at(1).1.split_at(36).0),
+        45 if has_prefix(text) => hyphenated(text.split_at(9).1),
+        _ => None,
+    }
+}
+
+/// Whether the text starts with `urn:uuid:`, in either case.
+#[inline(always)]
+fn has_prefix(text: &[u8]) -> bool
+    requires { 9 ≤ length text.now }
+    ensures { result ≡ specs.has_prefix text.now }
+{
+    // This bit is all that tells a small letter from its capital.
+    let lower = u8x8::from_slice(text) | u8x8::from_array([32, 32, 32, 0, 32, 32, 32, 32]);
+    lower.simd_eq(u8x8::from_array(*b"urn:uuid")).all() && text[8] == b':'
+}
+
+/// 32 digits.
+#[inline(always)]
+fn simple(text: &[u8]) -> Option<[u8; 16]>
+    requires { length text.now ≡ 32 }
+    ensures { specs.Reads (specs.IsForm specs.simple) text.now result }
+{
+    bytes(u8x32::from_slice(text))
+}
+
+/// 32 digits in groups, with hyphens.
+#[inline(always)]
+fn hyphenated(text: &[u8]) -> Option<[u8; 16]>
+    requires { length text.now ≡ 36 }
+    ensures { specs.Reads (specs.IsForm specs.hyphenated) text.now result }
+{
+    if text[8] != b'-' || text[13] != b'-' || text[18] != b'-' || text[23] != b'-' {
+        return None;
+    }
+    // Each group stands one character further on than the one before, so a load from there has it in its place.
+    bytes(group(text, 0, FIRST) | group(text, 1, SECOND) | group(text, 2, THIRD) | group(text, 3, FOURTH)
+        | group(text, 4, FIFTH))
+}
+
+/// The 32 characters from `start` on, with 0 for those that aren't in the group.
+#[inline(always)]
+fn group(text: &[u8], start: usize, mask: [u8; 32]) -> u8x32
+    requires { start + 32 ≤ length text.now }
+    ensures { result ≡ zip_with bit_and (take 32 (drop start text.now)) mask }
+{
+    u8x32::from_slice(text.split_at(start).1) & u8x32::from_array(mask)
+}
+
+/// The bytes of 32 digits, or nothing if one of them isn't a digit.
+#[inline(always)]
+fn bytes(digits: u8x32) -> Option<[u8; 16]>
+    ensures { specs.Reads (specs.IsForm specs.simple) digits result }
+{
+    let number = digits - u8x32::splat(48);
+    let letter = (digits | u8x32::splat(32)) - u8x32::splat(97);
+    let is_number = number.simd_lt(u8x32::splat(10));
+    let is_letter = letter.simd_lt(u8x32::splat(6));
+    if !(is_number | is_letter).all() {
+        return None;
+    }
+    let values = is_number.select(number, letter + u8x32::splat(10));
+    // Two values in each lane. Its low byte becomes 16 times the first one, and the second one.
+    let pairs = u16x16::from_le_bytes(values);
+    let joined = (pairs << u16x16::splat(4) | pairs >> u16x16::splat(8)).to_le_bytes();
+    let packed = joined.swizzle_dyn_within::<16>(u8x32::from_array(LOW_BYTES));
+    Some((packed.extract::<0, 16>() | packed.extract::<16, 16>()).to_array())
+}

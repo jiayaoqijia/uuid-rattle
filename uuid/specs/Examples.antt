@@ -1,0 +1,99 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The examples of RFC 9562, computed with the definitions here. `refl` proves that both sides compute to the same.
+
+from Prim.Native.Char use code
+from Prim.Native.Nat use ℕ
+use Prim.Native.String as string
+from Prim.Native.String use String
+from Rattle.uuid.specs use
+    big_endian, braced, digit, hyphenated, marked, of_big_endian, simple, timed, urn, variant, version, why
+from Rattle.uuid.types use
+    Custom, Mac, Md5, ParseChar, ParseGroupCount, ParseGroupLength, ParseLength, RFC4122, Random, Sha1, SortMac,
+    SortRand, Version
+from native.List use replicate
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev ascii : String → List ℕ
+ascii string.[] = []
+ascii (c string.∷ rest) = code c ∷ ascii rest
+
+-- ---- Section 4, figures 1, 3 and 4
+
+abbrev figure : List ℕ
+figure = big_endian 16 0xf81d_4fae_7dec_11d0_a765_00a0_c91e_6bf6
+
+figure-1 : hyphenated false figure ≡ ascii "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+unfolding digit
+figure-1 = refl
+
+figure-3 : of_big_endian figure ≡ 329800735698586629295641978511506172918
+figure-3 = refl
+
+figure-4 : urn false figure ≡ ascii "urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+unfolding digit
+figure-4 = refl
+
+-- The RFC has no example of these two, which the Rust crate writes as well.
+other_forms : (simple true figure ≡ ascii "F81D4FAE7DEC11D0A76500A0C91E6BF6")
+    × (braced true figure ≡ ascii "{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}")
+unfolding digit
+other_forms = (refl, refl)
+
+-- ---- Appendices A and B
+
+abbrev Example : (uuid : List ℕ) (text : String) (v : Version) → Type 0
+Example uuid text v = (hyphenated false uuid ≡ ascii text) × (version uuid ≡ some v) × (variant uuid ≡ RFC4122)
+
+a1 : Example (big_endian 16 0xc232_ab00_9414_11ec_b3c8_9f6b_dece_d846) "c232ab00-9414-11ec-b3c8-9f6bdeced846" Mac
+unfolding digit replicate
+a1 = (refl, refl, refl)
+
+a2 : Example (big_endian 16 0x5df4_1881_3aed_3515_88a7_2f4a_814c_f09e) "5df41881-3aed-3515-88a7-2f4a814cf09e" Md5
+unfolding digit replicate
+a2 = (refl, refl, refl)
+
+-- The random bits are 0x9191_08f7_52d1, 0x320, and 0b01 before 0xbacf_847d_b414_8a8. Here they are with zeros where the
+-- version and the variant go.
+a3 : Example (marked Random (big_endian 16 0x9191_08f7_52d1_0320_1bac_f847_db41_48a8))
+    "919108f7-52d1-4320-9bac-f847db4148a8" Random
+unfolding digit replicate
+a3 = (refl, refl, refl)
+
+a4 : Example (big_endian 16 0x2ed6_657d_e927_568b_95e1_2665_a8ae_a6a2) "2ed6657d-e927-568b-95e1-2665a8aea6a2" Sha1
+unfolding digit replicate
+a4 = (refl, refl, refl)
+
+a5 : Example (big_endian 16 0x1ec9_414c_232a_6b00_b3c8_9f6b_dece_d846) "1ec9414c-232a-6b00-b3c8-9f6bdeced846" SortMac
+unfolding digit replicate
+a5 = (refl, refl, refl)
+
+-- The time is 0x017f_22e2_79b0, and the random bits are 0xcc3, and 0b01 before 0x8c4d_c0c0_c073_98f.
+a6 : Example (timed 0x017f_22e2_79b0 (big_endian 10 0x0cc3_18c4_dc0c_0c07_398f))
+    "017f22e2-79b0-7cc3-98c4-dc0c0c07398f" SortRand
+unfolding digit replicate
+a6 = (refl, refl, refl)
+
+b1 : Example (marked Custom (big_endian 16 0x2489_e9ad_2ee2_0e00_0ec9_32d5_f691_81c0))
+    "2489e9ad-2ee2-8e00-8ec9-32d5f69181c0" Custom
+unfolding digit replicate
+b1 = (refl, refl, refl)
+
+b2 : Example (big_endian 16 0x5c14_6b14_3c52_8afd_938a_375d_0df1_fbf6) "5c146b14-3c52-8afd-938a-375d0df1fbf6" Custom
+unfolding digit replicate
+b2 = (refl, refl, refl)
+
+-- ---- What is wrong with a text. The Rust crate's tests have some of these.
+
+refused : (why [] ≡ ParseLength 0)
+    × (why (ascii "!") ≡ ParseChar b'!' 0)
+    × (why (ascii "F9168C5E-CEB2-4faa-B6BF-329BF39FA1E45") ≡ ParseGroupLength 4 13 25)
+    × (why (ascii "F9168C5E-CEB2-4faa-BBF-329BF39FA1E4") ≡ ParseGroupLength 3 3 20)
+    × (why (ascii "F9168C5E-CEB2-4faa-BGBF-329BF39FA1E4") ≡ ParseChar b'G' 20)
+    × (why (ascii "F9168C5E-CEB2F4faaFB6BFF329BF39FA1E4") ≡ ParseGroupCount 2)
+    × (why (ascii "67e5504410b1426f9247bb680e5fe0c") ≡ ParseLength 31)
+refused = (refl, refl, refl, refl, refl, refl, refl)

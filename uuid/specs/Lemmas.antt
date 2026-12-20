@@ -1,0 +1,116 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers. The files beside this one have the proofs, and more laws.
+
+pub mod Equal
+pub mod Explicit
+pub mod Numbers
+pub mod Texts
+pub mod Versions
+
+-- Equal UUIDs are the same, and the other way round.
+pub from Rattle.uuid.specs.Lemmas.Equal use equal_is
+
+-- Every form is a text of its UUID, with digits in lower case and in upper case, and a text has no other UUID.
+pub from Rattle.uuid.specs.Lemmas.Texts use
+    braced_is_text, hyphenated_is_text, length-braced, length-hyphenated, length-simple, length-urn, one_uuid,
+    simple_is_text, urn_is_text
+
+-- After `marked`, the bits of the version and the variant are right, and all others are as they were.
+pub from Rattle.uuid.specs.Lemmas.Versions use
+    marked-low_bits, marked-number, marked-others, marked-variant, marked-version
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use Less, and_then, nat_cmp, text_cmp
+from Rattle.uuid.specs use
+    IsTextOf, IsUuid, Parses, TriesToParse, big_endian, of_big_endian, of_fields, order, part, timed
+from Rattle.uuid.specs.Lemmas.Explicit use listed
+from Rattle.uuid.specs.Lemmas.Numbers use
+    big_endian-bytes, big_endian-of_big_endian, each_byte, length-big_endian, less, of_big_endian-big_endian, order-append,
+    order-number
+from Rattle.uuid.specs.Lemmas.Texts use bytes-drop, bytes-take
+from Rattle.uuid.types use error-Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, get_elem?, length, take
+from native.Nat use mod-eq_of_lt
+from std.List use List, ◌++◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Texts
+
+-- Parsing undoes writing: whatever `parse_str` gives for a text of some UUID is that UUID.
+pub parse_undoes : (text uuid : List ℕ) (result : Result (List ℕ) error-Error)
+    → IsTextOf text uuid
+    → Parses text result
+    → result ≡ Ok uuid
+parse_undoes text uuid (Ok found) is gives = ap Ok (one_uuid text found uuid gives is)
+parse_undoes text uuid (Err _) is gives = absurd (gives.0 uuid is)
+
+pub try_parse_undoes : (text uuid : List ℕ) (result : Result (List ℕ) error-Error)
+    → IsTextOf text uuid
+    → TriesToParse text result
+    → result ≡ Ok uuid
+try_parse_undoes text uuid (Ok found) is gives = ap Ok (one_uuid text found uuid gives is)
+try_parse_undoes text uuid (Err _) is gives = absurd (gives uuid is)
+
+-- ---- Numbers
+
+-- What a contract knows of a `[u8; 16]`, such as the result of `as_bytes`, makes its bytes a UUID.
+pub is_uuid : (bytes : List ℕ) → length bytes ≡ 16
+    → ((i byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256)
+    → IsUuid bytes
+is_uuid bytes size small = (size, each_byte bytes small)
+
+pub number_good : (n : ℕ) → IsUuid (big_endian 16 n)
+number_good n = (length-big_endian 16 n, big_endian-bytes 16 n)
+
+-- `from_u128` and `as_u128` undo each other.
+pub number_back : (n : ℕ) → n < 2 ^ 128 → of_big_endian (big_endian 16 n) ≡ n
+number_back n small = of_big_endian-big_endian 16 n ∙ mod-eq_of_lt small
+
+pub uuid_back : (uuid : List ℕ) → IsUuid uuid → big_endian 16 (of_big_endian uuid) ≡ uuid
+uuid_back uuid good =
+    ap (λ n. big_endian n (of_big_endian uuid)) (sym good.0) ∙ big_endian-of_big_endian uuid good.1
+
+-- So do `from_fields` and `as_fields`.
+pub fields_back : (uuid : List ℕ) → IsUuid uuid
+    → of_fields (of_big_endian (part 0 4 uuid)) (of_big_endian (part 4 2 uuid)) (of_big_endian (part 6 2 uuid))
+        (part 8 8 uuid)
+      ≡ uuid
+fields_back uuid good =
+    let back : (start size : ℕ) → length (part start size uuid) ≡ size
+        → big_endian size (of_big_endian (part start size uuid)) ≡ part start size uuid =
+      λ start size long.
+        ap (λ n. big_endian n (of_big_endian (part start size uuid))) (sym long)
+        ∙ big_endian-of_big_endian (part start size uuid)
+            (bytes-take size (drop start uuid) (bytes-drop start uuid good.1)) in
+    let items = listed 16 uuid good.0 in
+      (λ j. back 0 4 (ap (λ it. length (part 0 4 it)) items) j ++ back 4 2 (ap (λ it. length (part 4 2 it)) items) j
+        ++ back 6 2 (ap (λ it. length (part 6 2 it)) items) j ++ part 8 8 uuid)
+      ∙ ap (λ it. part 0 4 it ++ part 4 2 it ++ part 6 2 it ++ part 8 8 it) items ∙ sym items
+
+-- The order of UUIDs is that of their numbers.
+pub order_is : (one other : List ℕ) → IsUuid one → IsUuid other
+    → order one other ≡ nat_cmp (of_big_endian one) (of_big_endian other)
+order_is one other good good' = order-number one other good.1 good'.1 (good.0 ∙ sym good'.0)
+
+-- ---- New UUIDs
+
+-- Version 7 holds the time.
+pub time_back : (millis : ℕ) (random : List ℕ) → millis < 2 ^ 48 → of_big_endian (take 6 (timed millis random)) ≡ millis
+time_back millis random small = of_big_endian-big_endian 6 millis ∙ mod-eq_of_lt small
+
+-- Of two UUIDs of version 7, the one with the later time comes later, whatever else is in them.
+pub time_sorts : (millis later : ℕ) (random random' : List ℕ) → millis < later → later < 2 ^ 48
+    → order (timed millis random) (timed later random') ≡ Less
+time_sorts millis later random random' before small =
+    let six = λ (n : ℕ). big_endian 6 n in
+    let number : (n : ℕ) → n < 2 ^ 48 → of_big_endian (six n) ≡ n =
+      λ n fits. of_big_endian-big_endian 6 n ∙ mod-eq_of_lt fits in
+    let first : text_cmp (six millis) (six later) ≡ Less =
+      order-number (six millis) (six later) (big_endian-bytes 6 millis) (big_endian-bytes 6 later) refl
+      ∙ (λ j. nat_cmp (number millis omega j) (number later small j)) ∙ less millis later before in
+      order-append (six millis) (six later) (drop 6 (timed millis random)) (drop 6 (timed later random')) refl
+      ∙ ap (λ it. and_then it (text_cmp (drop 6 (timed millis random)) (drop 6 (timed later random')))) first

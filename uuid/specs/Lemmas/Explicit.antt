@@ -1,0 +1,23 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists whose length is a numeral. Such a list is laid out item by item, and then the proof checker computes what
+-- `take`, `drop`, shuffles and the texts make of it.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from native.List use get_or, length
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub each : (n : ℕ) (item : ℕ → ℕ) → List ℕ
+each zero item = []
+each (suc n) item = item 0 ∷ each n (λ i. item (suc i))
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at list i = get_or list i 0
+
+pub listed : (n : ℕ) (list : List ℕ) → length list ≡ n → list ≡ each n (at list)
+listed zero [] _ = refl
+listed zero (_ ∷ _) size = absurd omega
+listed (suc n) [] size = absurd omega
+listed (suc n) (x ∷ list) size = ap (λ it. x ∷ it) (listed n list omega)

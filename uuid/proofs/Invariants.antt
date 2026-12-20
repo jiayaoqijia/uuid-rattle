@@ -1,0 +1,51 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.uuid.crate.given use why-blamed-given, why-group_at-given, why-has_prefix-given
+from Rattle.uuid.specs use groups, prefix, starts, stranger, wrong_group
+from native.List use drop, get_or, length
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub why-blamed {𝓁} : why-blamed-given {𝓁, _}
+why-blamed = record {
+  loop-i = λ now.
+    let rest = drop now.i now.body.now in
+      (now.i ≤ length now.body.now)
+      × (stranger 0 now.body.now ≡ stranger now.i rest)
+      × (now.count + length (groups rest) ≡ length (groups now.body.now) + 1)
+      × IsUtf8 rest;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-group = λ now.
+    let sizes = groups (drop now.at now.body.now) in
+      (now.group ≤ 4)
+      × (now.at ≤ length now.body.now)
+      × (length sizes + now.group ≡ 5)
+      × (wrong_group 0 now.start [ 8, 4, 4, 4 ] (groups now.body.now)
+        ≡ wrong_group now.group (now.start + now.at) (drop now.group [ 8, 4, 4, 4 ]) sizes);
+  loop-group-measure = λ now. 4 - now.group;
+}
+
+abbrev pub why-group_at {𝓁} : why-group_at-given {𝓁, _}
+why-group_at = record {
+  loop-i = λ now.
+    (now.start ≤ now.i)
+    × (now.i ≤ length now.body.now)
+    × (get_or (groups (drop now.start now.body.now)) 0 0
+      ≡ now.i - now.start + get_or (groups (drop now.i now.body.now)) 0 0);
+  loop-i-measure = λ now. length now.body - now.i;
+}
+
+abbrev pub why-has_prefix {𝓁} : why-has_prefix-given {𝓁, _}
+why-has_prefix = record {
+  loop-i = λ now.
+    (now.i ≤ 9) × (starts prefix now.text.now ≡ starts (drop now.i prefix) (drop now.i now.text.now));
+  loop-i-measure = λ now. 9 - now.i;
+}

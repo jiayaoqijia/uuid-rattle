@@ -1,0 +1,422 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! UUIDs (RFC 9562), with the interface of the Rust crate `uuid`.
+//!
+//! `specs/Lib.antt` says what a UUID's fields, marks and texts are, and which texts stand for one. The contracts say
+//! that each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+//!
+//! Nothing here makes random numbers or reads a clock. `Builder` takes both from its caller.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod builder;
+mod error;
+pub mod fmt;
+mod read;
+mod why;
+mod write;
+
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
+use std::marker::Model;
+use std::str::FromStr;
+
+pub use builder::Builder;
+pub use error::Error;
+use error::ErrorKind;
+
+/// The bytes of a UUID.
+pub type Bytes = [u8; 16];
+
+/// How a UUID was made, as its version says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Version {
+    /// The UUID whose bits are all 0.
+    Nil,
+    /// 1: a time and a node.
+    Mac,
+    /// 2: DCE Security.
+    Dce,
+    /// 3: the MD5 of a name.
+    Md5,
+    /// 4: random bits.
+    Random,
+    /// 5: the SHA-1 of a name.
+    Sha1,
+    /// 6: a time and a node, in an order that sorts.
+    SortMac,
+    /// 7: milliseconds and random bits, in an order that sorts.
+    SortRand,
+    /// 8: whatever its maker says.
+    Custom,
+    /// The UUID whose bits are all 1.
+    Max,
+}
+
+/// Who lays down what the other bits mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Variant {
+    /// The Network Computing System, from before the RFC.
+    NCS,
+    /// RFC 9562, and RFC 4122 before it.
+    RFC4122,
+    /// Microsoft's old GUIDs.
+    Microsoft,
+    /// Nobody yet.
+    Future,
+}
+
+/// A UUID. A contract sees its 16 bytes.
+#[derive(Clone, Copy)]
+pub struct Uuid(Bytes);
+
+impl Model for Uuid {
+    ghost Value = { List ℕ };
+    ghost Uuid = { λ bytes. bytes };
+}
+
+impl Uuid {
+    /// The namespace for domain names (RFC 9562, section 6.6).
+    pub const NAMESPACE_DNS: Uuid = Uuid(*b"\x6b\xa7\xb8\x10\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8");
+    /// The namespace for URLs.
+    pub const NAMESPACE_URL: Uuid = Uuid(*b"\x6b\xa7\xb8\x11\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8");
+    /// The namespace for ISO's object identifiers.
+    pub const NAMESPACE_OID: Uuid = Uuid(*b"\x6b\xa7\xb8\x12\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8");
+    /// The namespace for X.500's names.
+    pub const NAMESPACE_X500: Uuid = Uuid(*b"\x6b\xa7\xb8\x14\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8");
+
+    /// The UUID whose bits are all 0.
+    #[inline]
+    pub const fn nil() -> Uuid
+        ensures { result ≡ specs.nil }
+    {
+        Uuid([0; 16])
+    }
+
+    /// The UUID whose bits are all 1.
+    #[inline]
+    pub const fn max() -> Uuid
+        ensures { result ≡ specs.max }
+    {
+        Uuid([255; 16])
+    }
+
+    #[inline]
+    pub const fn from_bytes(bytes: Bytes) -> Uuid
+        ensures { result ≡ bytes }
+    {
+        Uuid(bytes)
+    }
+
+    /// The UUID of exactly 16 bytes.
+    #[inline]
+    pub fn from_slice(bytes: &[u8]) -> Result<Uuid, Error>
+        ensures {
+            elim result [
+              | Ok uuid ↦ (length bytes.now ≡ 16) × (uuid ≡ bytes.now)
+              | Err error ↦
+                (length bytes.now ≢ 16) × (error.field-0 ≡ types.ParseByteLength (length bytes.now))
+            ]
+        }
+    {
+        match bytes.as_array() {
+            Some(bytes) => Ok(Uuid(*bytes)),
+            None => Err(Error(ErrorKind::ParseByteLength { len: bytes.len() })),
+        }
+    }
+
+    #[inline]
+    pub const fn as_bytes(&self) -> &Bytes
+        ensures { result.now ≡ self.now }
+    {
+        &self.0
+    }
+
+    #[inline]
+    pub const fn into_bytes(self) -> Bytes
+        ensures { result ≡ self }
+    {
+        self.0
+    }
+
+    /// The UUID of one number, whose highest byte comes first.
+    #[inline]
+    pub const fn from_u128(v: u128) -> Uuid
+        ensures { result ≡ specs.big_endian 16 v }
+    {
+        Uuid(v.to_be_bytes())
+    }
+
+    #[inline]
+    pub const fn as_u128(&self) -> u128
+        ensures { result ≡ specs.of_big_endian self.now }
+    {
+        u128::from_be_bytes(self.0)
+    }
+
+    /// The same for two numbers, the high half first.
+    #[inline]
+    pub const fn from_u64_pair(high_bits: u64, low_bits: u64) -> Uuid
+        ensures { result ≡ specs.big_endian 8 high_bits ++ specs.big_endian 8 low_bits }
+    {
+        Uuid::from_u128((high_bits as u128) << 64 | low_bits as u128)
+    }
+
+    #[inline]
+    pub const fn as_u64_pair(&self) -> (u64, u64)
+        ensures {
+            (result.0 ≡ specs.of_big_endian (specs.part 0 8 self.now))
+            × (result.1 ≡ specs.of_big_endian (specs.part 8 8 self.now))
+        }
+    {
+        halves(self.0)
+    }
+
+    /// The UUID of its fields: the numbers of bytes 0 to 3, 4 and 5, 6 and 7, and the last eight bytes.
+    #[inline]
+    pub const fn from_fields(d1: u32, d2: u16, d3: u16, d4: &[u8; 8]) -> Uuid
+        ensures { result ≡ specs.of_fields d1 d2 d3 d4.now }
+    {
+        let (a, b, c) = (d1.to_be_bytes(), d2.to_be_bytes(), d3.to_be_bytes());
+        Uuid([
+            a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d4[0], d4[1], d4[2], d4[3], d4[4], d4[5], d4[6], d4[7],
+        ])
+    }
+
+    #[inline]
+    pub fn as_fields(&self) -> (u32, u16, u16, &[u8; 8])
+        ensures {
+            (result.0 ≡ specs.of_big_endian (specs.part 0 4 self.now))
+            × (result.1 ≡ specs.of_big_endian (specs.part 4 2 self.now))
+            × (result.2 ≡ specs.of_big_endian (specs.part 6 2 self.now))
+            × (result.3.now ≡ specs.part 8 8 self.now)
+        }
+    {
+        let b = &self.0;
+        (
+            u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            u16::from_be_bytes([b[4], b[5]]),
+            u16::from_be_bytes([b[6], b[7]]),
+            last_eight(b),
+        )
+    }
+
+    /// Whether every bit is 0.
+    #[inline]
+    pub const fn is_nil(&self) -> bool
+        ensures { result ≡ true ↔ self.now ≡ specs.nil }
+    {
+        u128::from_be_bytes(self.0) == 0
+    }
+
+    /// Whether every bit is 1.
+    #[inline]
+    pub const fn is_max(&self) -> bool
+        ensures { result ≡ true ↔ self.now ≡ specs.max }
+    {
+        u128::from_be_bytes(self.0) == u128::MAX
+    }
+
+    /// The number of the version, also if no version has that number.
+    #[inline]
+    pub const fn get_version_num(&self) -> usize
+        ensures { result ≡ specs.version_number self.now }
+    {
+        (self.0[6] >> 4) as usize
+    }
+
+    /// The version, if RFC 9562 has one with that number.
+    pub const fn get_version(&self) -> Option<Version>
+        ensures { result ≡ specs.version self.now }
+    {
+        match self.get_version_num() {
+            0 if self.is_nil() => Some(Version::Nil),
+            1 => Some(Version::Mac),
+            2 => Some(Version::Dce),
+            3 => Some(Version::Md5),
+            4 => Some(Version::Random),
+            5 => Some(Version::Sha1),
+            6 => Some(Version::SortMac),
+            7 => Some(Version::SortRand),
+            8 => Some(Version::Custom),
+            15 if self.is_max() => Some(Version::Max),
+            _ => None,
+        }
+    }
+
+    /// The variant. The version means something only for `RFC4122`.
+    #[inline]
+    pub const fn get_variant(&self) -> Variant
+        ensures { result ≡ specs.variant self.now }
+    {
+        let byte = self.0[8];
+        if byte < 0x80 {
+            Variant::NCS
+        } else if byte < 0xc0 {
+            Variant::RFC4122
+        } else if byte < 0xe0 {
+            Variant::Microsoft
+        } else {
+            Variant::Future
+        }
+    }
+
+    /// A UUID of version 8: the caller's bytes, but for the bits of the version and the variant.
+    #[inline]
+    pub fn new_v8(buf: Bytes) -> Uuid
+        ensures { result ≡ specs.marked types.Custom buf }
+    {
+        Builder::from_custom_bytes(buf).into_uuid()
+    }
+
+    /// Reads a text in any of the four forms, with digits in either case. An error says what is wrong.
+    #[inline]
+    pub fn parse_str(input: &str) -> Result<Uuid, Error>
+        ensures { specs.Parses input.now result }
+    {
+        match read::any(input.as_bytes()) {
+            Some(bytes) => Ok(Uuid(bytes)),
+            None => Err(Error(why::why(input))),
+        }
+    }
+
+    /// The same, but an error says only that there is one.
+    #[inline]
+    pub fn try_parse(input: &str) -> Result<Uuid, Error>
+        ensures { specs.TriesToParse input.now result }
+    {
+        Uuid::try_parse_ascii(input.as_bytes())
+    }
+
+    /// The same for bytes, which needn't be UTF-8.
+    #[inline]
+    pub fn try_parse_ascii(input: &[u8]) -> Result<Uuid, Error>
+        ensures { specs.TriesToParse input.now result }
+    {
+        match read::any(input) {
+            Some(bytes) => Ok(Uuid(bytes)),
+            None => Err(Error(ErrorKind::ParseOther("failed to parse a UUID"))),
+        }
+    }
+}
+
+/// The numbers of the first eight bytes and of the last eight.
+#[inline]
+const fn halves(bytes: Bytes) -> (u64, u64)
+    ensures {
+        (result.0 ≡ specs.of_big_endian (specs.part 0 8 bytes))
+        × (result.1 ≡ specs.of_big_endian (specs.part 8 8 bytes))
+    }
+{
+    let value = u128::from_be_bytes(bytes);
+    ((value >> 64) as u64, (value % (1 << 64)) as u64)
+}
+
+/// The last eight of 16 bytes, where they are.
+#[inline]
+fn last_eight(bytes: &Bytes) -> &[u8; 8]
+    ensures { result.now ≡ specs.part 8 8 bytes.now }
+{
+    bytes.last_chunk().unwrap()
+}
+
+impl Default for Uuid {
+    ghost is_default = { λ it. it ≡ specs.nil };
+
+    #[inline]
+    fn default() -> Uuid {
+        Uuid::nil()
+    }
+}
+
+impl AsRef<[u8]> for Uuid {
+    ghost as_ref_gives = { λ it bytes. bytes ≡ it };
+
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Uuid> for u128 {
+    ghost from_gives = { λ uuid result. result ≡ specs.of_big_endian uuid };
+
+    #[inline]
+    fn from(uuid: Uuid) -> u128 {
+        uuid.as_u128()
+    }
+}
+
+impl From<u128> for Uuid {
+    ghost from_gives = { λ v result. result ≡ specs.big_endian 16 v };
+
+    #[inline]
+    fn from(v: u128) -> Uuid {
+        Uuid::from_u128(v)
+    }
+}
+
+impl PartialEq for Uuid {
+    ghost eq = { specs.equal };
+
+    #[inline]
+    fn eq(&self, other: &Uuid) -> bool {
+        u128::from_le_bytes(self.0) == u128::from_le_bytes(other.0)
+    }
+}
+
+impl Eq for Uuid {}
+
+impl PartialOrd for Uuid {
+    ghost partial_cmp = { λ x y. Some (specs.order x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &Uuid) -> Option<Ordering> {
+        Some(Ord::cmp(self, other))
+    }
+}
+
+/// The first byte that differs decides.
+impl Ord for Uuid {
+    ghost cmp = { specs.order };
+
+    #[inline]
+    fn cmp(&self, other: &Uuid) -> Ordering {
+        let ((a, b), (c, d)) = (halves(self.0), halves(other.0));
+        if a != c { Ord::cmp(&a, &c) } else { Ord::cmp(&b, &d) }
+    }
+}
+
+/// Writes the 16 bytes, with no length.
+impl Hash for Uuid {
+    ghost hash = { specs.hashed };
+
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write(&self.0);
+    }
+}
+
+impl FromStr for Uuid {
+    type Err = Error;
+
+    ghost from_str_gives = { specs.Parses };
+
+    #[inline]
+    fn from_str(text: &str) -> Result<Uuid, Error> {
+        Uuid::parse_str(text)
+    }
+}
+
+impl TryFrom<&str> for Uuid {
+    type Error = Error;
+
+    ghost try_from_gives = { λ text result. specs.Parses text.now result };
+
+    #[inline]
+    fn try_from(text: &str) -> Result<Uuid, Error> {
+        Uuid::parse_str(text)
+    }
+}

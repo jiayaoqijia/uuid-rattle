@@ -1,0 +1,323 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How 32 characters become 16 bytes, and which texts don't.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Numbers.Lanes use SwizzlesBlocks
+from Rattle.core.specs.Numbers.Simd use HasBytes, all, select_lanes
+from Rattle.core.specs.Text.Char use is_ascii_hexdigit, to_ascii_lowercase
+from Rattle.uuid.crate.proofs.Lists use at, each, every, every_is, listed, of_map, same_items, same_lanes, then_lanes
+from Rattle.uuid.specs use AreBytes, IsForm, IsUuid, digit, lower, simple
+from native.Bits use bit_or-zero, mul-two-pow-bit_or, zero-bit_or
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, get_or-drop, get_or-map_of_lt, get_or-take, length, length-map, replicate, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, map, zip_with, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One character
+
+-- Whether it is a digit, and what it stands for then. The proof checker tries all 256.
+abbrev pub number : ℕ → ℕ
+number x = (x + 2 ^ 8 - 48) % 2 ^ 8
+
+abbrev pub letter : ℕ → ℕ
+letter x = (bit_or x 32 + 2 ^ 8 - 97) % 2 ^ 8
+
+abbrev pub is_digit : ℕ → Bool
+is_digit x = ltb (number x) 10 || ltb (letter x) 6
+
+abbrev pub value : ℕ → ℕ
+value x = cond (ltb (number x) 10) (number x) ((letter x + 10) % 2 ^ 8)
+
+check : ℕ → Bool
+check x =
+    cond (is_digit x) (ltb (value x) 16 && eqb (digit false (value x)) (to_ascii_lowercase x))
+      (not (is_ascii_hexdigit (to_ascii_lowercase x)))
+
+holds : every 256 check ≡ true
+unfolding check digit
+holds = refl
+
+pub good : (x : ℕ) → x < 256 → is_digit x ≡ true → (value x < 16) × (digit false (value x) ≡ to_ascii_lowercase x)
+unfolding check
+good x small yes_digit =
+    let here : check x ≡ true = every_is 256 check x holds small in
+    let this : (ltb (value x) 16 && eqb (digit false (value x)) (to_ascii_lowercase x)) ≡ true =
+      sym (ap (λ b. cond b (ltb (value x) 16 && eqb (digit false (value x)) (to_ascii_lowercase x))
+        (not (is_ascii_hexdigit (to_ascii_lowercase x)))) yes_digit) ∙ here in
+    let both : (ltb (value x) 16 ≡ true) × (eqb (digit false (value x)) (to_ascii_lowercase x) ≡ true) =
+      split _ _ this in
+      (grind only (both.0), grind only (both.1))
+  where
+    split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    split true b is = (refl, is)
+    split false b clash = absurd (cc only clash)
+
+pub hexdigit_good : (x : ℕ) → x < 256 → is_ascii_hexdigit (to_ascii_lowercase x) ≡ true → is_digit x ≡ true
+unfolding check
+hexdigit_good x small is = go (is_digit x) refl
+  where
+    go : (b : Bool) → is_digit x ≡ b → is_digit x ≡ true
+    go true same = same
+    go false same =
+        let here : check x ≡ true = every_is 256 check x holds small in
+        let this : not (is_ascii_hexdigit (to_ascii_lowercase x)) ≡ true =
+          sym (ap (λ b. cond b (ltb (value x) 16 && eqb (digit false (value x)) (to_ascii_lowercase x))
+            (not (is_ascii_hexdigit (to_ascii_lowercase x)))) same) ∙ here in
+          absurd (cc only (sym (ap not is) ∙ this))
+
+digits_hold : every 16 (λ v. is_ascii_hexdigit (digit false v)) ≡ true
+unfolding digit
+digits_hold = refl
+
+pub digit_hexdigit : (v : ℕ) → v < 16 → is_ascii_hexdigit (digit false v) ≡ true
+digit_hexdigit v small = every_is 16 (λ v. is_ascii_hexdigit (digit false v)) v digits_hold small
+
+-- ---- All of them
+
+pub text_hexdigits : (uuid : List ℕ) → AreBytes uuid → all (map is_ascii_hexdigit (simple false uuid)) ≡ true
+text_hexdigits [] _ = refl
+text_hexdigits (x ∷ uuid) fine =
+    rw (digit_hexdigit (x / 16) (omega (fine.0)), digit_hexdigit (x % 16) omega) (text_hexdigits uuid fine.1)
+
+pub all_hexdigits : (text : List ℕ) → AreBytes text → all (map is_ascii_hexdigit (lower text)) ≡ true
+    → all (map is_digit text) ≡ true
+all_hexdigits [] _ _ = refl
+all_hexdigits (x ∷ text) fine are =
+    let both : (is_ascii_hexdigit (to_ascii_lowercase x) ≡ true)
+        × (all (map is_ascii_hexdigit (lower text)) ≡ true) =
+      split _ _ are in
+    rw (hexdigit_good x fine.0 both.0) (all_hexdigits text fine.1 both.1)
+  where
+    split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    split true b is = (refl, is)
+    split false b clash = absurd (cc only clash)
+
+-- If some character isn't a digit, then no UUID has this text.
+pub none_fits : (text uuid : List ℕ) → AreBytes text → all (map is_digit text) ≡ false
+    → ¬ (IsForm simple text uuid)
+none_fits text uuid fine bad is =
+    let are : all (map is_ascii_hexdigit (lower text)) ≡ true =
+      ap (λ it. all (map is_ascii_hexdigit it)) is.1 ∙ text_hexdigits uuid is.0.1 in
+      absurd (cc only (sym bad ∙ all_hexdigits text fine are))
+
+-- Two values become a byte.
+abbrev pub paired : List ℕ → List ℕ
+paired (high ∷ low ∷ rest) = (high * 16 + low) ∷ paired rest
+paired _ = []
+
+abbrev pub AreSmall : List ℕ → Type 0
+AreSmall [] = Unit
+AreSmall (v ∷ rest) = (v < 16) × AreSmall rest
+
+pub all_good : (text : List ℕ) → AreBytes text → all (map is_digit text) ≡ true
+    → AreSmall (map value text) × (map (digit false) (map value text) ≡ lower text)
+all_good [] _ _ = (tt, refl)
+all_good (x ∷ text) fine are =
+    let both : (is_digit x ≡ true) × (all (map is_digit text) ≡ true) = split _ _ are in
+    let here : (value x < 16) × (digit false (value x) ≡ to_ascii_lowercase x) = good x fine.0 both.0 in
+    let others : AreSmall (map value text) × (map (digit false) (map value text) ≡ lower text) =
+      all_good text fine.1 both.1 in
+      ((here.0, others.0), λ j. here.1 j ∷ others.1 j)
+  where
+    split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    split true b is = (refl, is)
+    split false b clash = absurd (cc only clash)
+
+pub text_of_paired : (n : ℕ) (values : List ℕ) → length values ≡ 2 * n → AreSmall values
+    → (length (paired values) ≡ n) × AreBytes (paired values)
+      × (simple false (paired values) ≡ map (digit false) values)
+text_of_paired zero [] _ _ = (refl, tt, refl)
+text_of_paired (suc n) [] size _ = absurd omega
+text_of_paired n (_ ∷ []) size _ = absurd omega
+text_of_paired zero (_ ∷ _ ∷ values) size _ = absurd omega
+text_of_paired (suc n) (high ∷ low ∷ values) size fine =
+    let first : (high * 16 + low) / 16 ≡ high = omega (fine.1.0) in
+    let second : (high * 16 + low) % 16 ≡ low = omega (fine.1.0) in
+    let rest : (length (paired values) ≡ n) × AreBytes (paired values)
+        × (simple false (paired values) ≡ map (digit false) values) =
+      text_of_paired n values omega fine.1.1 in
+      (ap suc rest.0, (omega (fine.0, fine.1.0), rest.1),
+        λ j. digit false (first j) ∷ digit false (second j) ∷ rest.2 j)
+
+-- ---- The vectors
+
+both_of : {A B : Type 0} (op : B → B → B) (f g : A → B) (group : List A)
+    → zip_with op (map f group) (map g group) ≡ map (λ x. op (f x) (g x)) group
+unfolding zip_with
+both_of op f g [] = refl
+both_of op f g (x ∷ group) = ap (λ it. op (f x) (g x) ∷ it) (both_of op f g group)
+
+chosen : {A : Type 0} (p : A → Bool) (f g : A → ℕ) (group : List A)
+    → select_lanes (map p group) (map f group) (map g group) ≡ map (λ x. cond (p x) (f x) (g x)) group
+unfolding select_lanes
+chosen p f g [] = refl
+chosen p f g (x ∷ group) = ap (λ it. cond (p x) (f x) (g x) ∷ it) (chosen p f g group)
+
+-- What the code finds out of each lane, and the value that it gives.
+pub sorted_out : (text n48 number' n32 lowered n97 letter' n10 n6 : List ℕ)
+    (are_numbers are_letters are_digits : List Bool)
+    → length text ≡ 32
+    → n48 ≡ replicate 32 48
+    → number' ≡ zip_with (λ x y. (x + 2 ^ 8 - y) % 2 ^ 8) text n48
+    → n32 ≡ replicate 32 32
+    → lowered ≡ zip_with bit_or text n32
+    → n97 ≡ replicate 32 97
+    → letter' ≡ zip_with (λ x y. (x + 2 ^ 8 - y) % 2 ^ 8) lowered n97
+    → n10 ≡ replicate 32 10
+    → are_numbers ≡ zip_with ltb number' n10
+    → n6 ≡ replicate 32 6
+    → are_letters ≡ zip_with ltb letter' n6
+    → are_digits ≡ zip_with (λ x y. x || y) are_numbers are_letters
+    → (are_digits ≡ map is_digit text)
+      × (are_numbers ≡ map (λ x. ltb (number x) 10) text)
+      × (number' ≡ map number text)
+      × (letter' ≡ map letter text)
+sorted_out text n48 number' n32 lowered n97 letter' n10 n6 are_numbers are_letters are_digits size is48 is_number is32
+  is_lowered is97 is_letter is10 is_numbers is6 is_letters is_digits =
+    let numbers : number' ≡ map number text =
+      then_lanes (λ x y. (x + 2 ^ 8 - y) % 2 ^ 8) (λ x. x) text text n48 number' 32 48 size (same_lanes text)
+        is48 is_number in
+    let lower : lowered ≡ map (λ x. bit_or x 32) text =
+      then_lanes bit_or (λ x. x) text text n32 lowered 32 32 size (same_lanes text) is32 is_lowered in
+    let letters : letter' ≡ map letter text =
+      then_lanes (λ x y. (x + 2 ^ 8 - y) % 2 ^ 8) (λ x. bit_or x 32) text lowered n97 letter' 32 97 size lower
+        is97 is_letter in
+    let are_numbers' : are_numbers ≡ map (λ x. ltb (number x) 10) text =
+      then_lanes ltb number text number' n10 are_numbers 32 10 size numbers is10 is_numbers in
+    let are_letters' : are_letters ≡ map (λ x. ltb (letter x) 6) text =
+      then_lanes ltb letter text letter' n6 are_letters 32 6 size letters is6 is_letters in
+      (is_digits
+        ∙ (λ j. zip_with (λ x y. x || y) (are_numbers' j) (are_letters' j))
+        ∙ both_of (λ x y. x || y) (λ x. ltb (number x) 10) (λ x. ltb (letter x) 6) text,
+        are_numbers', numbers, letters)
+
+pub values_are : (text number' letter' n10 more values : List ℕ) (are_numbers : List Bool)
+    → length text ≡ 32
+    → are_numbers ≡ map (λ x. ltb (number x) 10) text
+    → number' ≡ map number text
+    → letter' ≡ map letter text
+    → n10 ≡ replicate 32 10
+    → more ≡ zip_with (λ x y. (x + y) % 2 ^ 8) letter' n10
+    → values ≡ select_lanes are_numbers number' more
+    → values ≡ map value text
+values_are text number' letter' n10 more values are_numbers size is_numbers numbers letters is10 is_more is_values =
+    let more' : more ≡ map (λ x. (letter x + 10) % 2 ^ 8) text =
+      then_lanes (λ x y. (x + y) % 2 ^ 8) letter text letter' n10 more 32 10 size letters is10 is_more in
+      is_values
+      ∙ (λ j. select_lanes (is_numbers j) (numbers j) (more' j))
+      ∙ chosen (λ x. ltb (number x) 10) number (λ x. (letter x + 10) % 2 ^ 8) text
+
+-- ---- Two values become a byte, in lanes of 16 bits
+
+in_block : (size block place : ℕ) (list : List ℕ) → place < size
+    → at list (size * block + place) ≡ at (take size (drop (size * block) list)) place
+in_block size block place list below =
+    sym (get_or-take size (drop (size * block) list) place 0 below ∙ get_or-drop (size * block) list place 0)
+
+abbrev pub word : ℕ → ℕ
+word p = bit_or (p * 2 ^ (4 % 16) % 2 ^ 16) (p / 2 ^ (8 % 16))
+
+word_is : (p a b : ℕ) → p < 2 ^ 16 → a ≡ p % 256 → b ≡ p / 256 % 256 → a < 16 → b < 16 → word p % 256 ≡ a * 16 + b
+word_is p a b small is_a is_b small_a small_b =
+    let whole : p * 2 ^ (4 % 16) % 2 ^ 16 ≡ p * 2 ^ 4 = omega in
+    let second : p / 2 ^ (8 % 16) ≡ b = omega in
+    let joined : word p ≡ p * 2 ^ 4 + b = (λ j. bit_or (whole j) (second j)) ∙ mul-two-pow-bit_or 4 p b small_b in
+      ap (λ n. n % 256) joined ∙ omega
+
+small_at : (values : List ℕ) (i : ℕ) → AreSmall values → at values i < 16
+small_at [] i _ = omega
+small_at (x ∷ values) zero fine = fine.0
+small_at (x ∷ values) (suc i) fine = small_at values i fine.1
+
+abbrev pub low_bytes : List ℕ
+low_bytes = [
+  0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6,
+  8, 10, 12, 14
+]
+
+packed_is : (item : ℕ → ℕ) (packed : List ℕ)
+    → SwizzlesBlocks 16 2 (each 32 item) low_bytes packed
+    → zip_with bit_or (take 16 (drop 0 packed)) (take 16 (drop 16 packed)) ≡ each 16 (λ i. item (2 * i))
+unfolding zip_with
+packed_is item packed is =
+    (λ j. zip_with bit_or (is 0 omega j) (is 1 omega j))
+    ∙ λ j.
+      bit_or-zero (item 0) j ∷ bit_or-zero (item 2) j ∷ bit_or-zero (item 4) j ∷ bit_or-zero (item 6) j ∷ bit_or-zero
+        (item 8) j ∷ bit_or-zero (item 10) j ∷ bit_or-zero (item 12) j ∷ bit_or-zero (item 14) j ∷ zero-bit_or (item
+        16) j ∷ zero-bit_or (item 18) j ∷ zero-bit_or (item 20) j ∷ zero-bit_or (item 22) j ∷ zero-bit_or (item 24) j
+        ∷ zero-bit_or (item 26) j ∷ zero-bit_or (item 28) j ∷ zero-bit_or (item 30) j ∷ []
+
+pub bytes_are : (values pairs n4 raised n8 lowered words joined packed first second result : List ℕ)
+    → length values ≡ 32
+    → AreSmall values
+    → HasBytes 2 16 pairs values
+    → length pairs ≡ 16
+    → ((i : ℕ) → i < 16 → at pairs i < 2 ^ 16)
+    → n4 ≡ replicate 16 4
+    → raised ≡ zip_with (λ x y. x * 2 ^ (y % 16) % 2 ^ 16) pairs n4
+    → n8 ≡ replicate 16 8
+    → lowered ≡ zip_with (λ x y. x / 2 ^ (y % 16)) pairs n8
+    → words ≡ zip_with bit_or raised lowered
+    → HasBytes 2 16 words joined
+    → length joined ≡ 32
+    → SwizzlesBlocks 16 2 joined low_bytes packed
+    → first ≡ take 16 (drop 0 packed)
+    → second ≡ take 16 (drop 16 packed)
+    → result ≡ zip_with bit_or first second
+    → result ≡ paired values
+bytes_are values pairs n4 raised n8 lowered words joined packed first second result size fine from size_pairs small is4
+  is_raised is8 is_lowered is_words to size_joined swizzled is_first is_second is_result =
+    let words' : words ≡ map word pairs =
+      is_words
+      ∙ (λ j. zip_with bit_or
+          (then_lanes (λ x y. x * 2 ^ (y % 16) % 2 ^ 16) (λ x. x) pairs pairs n4 raised 16 4 size_pairs
+            (same_lanes pairs) is4 is_raised j)
+          (then_lanes (λ x y. x / 2 ^ (y % 16)) (λ x. x) pairs pairs n8 lowered 16 8 size_pairs (same_lanes pairs)
+            is8 is_lowered j))
+      ∙ both_of bit_or (λ x. x * 2 ^ (4 % 16) % 2 ^ 16) (λ x. x / 2 ^ (8 % 16)) pairs in
+    let one : (i : ℕ) → i < 16 → at joined (2 * i) ≡ at values (2 * i) * 16 + at values (suc (2 * i)) =
+      λ i below.
+        let p = at pairs i in
+        let row = from i below in
+        let place : 2 * i ≡ 2 * i + 0 = omega in
+        let next : suc (2 * i) ≡ 2 * i + 1 = omega in
+        let is_a : at values (2 * i) ≡ p % 256 =
+          ap (at values) place ∙ in_block 2 i 0 values omega ∙ ap (λ it. at it 0) row in
+        let is_b : at values (suc (2 * i)) ≡ p / 256 % 256 =
+          ap (at values) next ∙ in_block 2 i 1 values omega ∙ ap (λ it. at it 1) row in
+          ap (at joined) place ∙ in_block 2 i 0 joined omega ∙ ap (λ it. at it 0) (to i below)
+          ∙ ap (λ w. w % 256)
+              (ap (λ it. at it i) words' ∙ get_or-map_of_lt pairs 0 0 i word (omega (below, size_pairs)))
+          ∙ word_is p (at values (2 * i)) (at values (suc (2 * i))) (small i below) is_a is_b
+              (small_at values (2 * i) fine) (small_at values (suc (2 * i)) fine) in
+      is_result ∙ (λ j. zip_with bit_or (is_first j) (is_second j))
+      ∙ packed_is (at joined) packed
+          (subst (λ it. SwizzlesBlocks 16 2 it low_bytes packed) (listed 32 joined size_joined) swizzled)
+      ∙ same_items 16 (λ i. at joined (2 * i)) (λ i. at values (2 * i) * 16 + at values (suc (2 * i))) one
+      ∙ in_pairs (at values)
+      ∙ ap paired (sym (listed 32 values size))
+  where
+    in_pairs : (item : ℕ → ℕ)
+        → each 16 (λ i. item (2 * i) * 16 + item (suc (2 * i))) ≡ paired (each 32 item)
+    in_pairs item = refl
+
+-- All steps together: the bytes that the code gives have these characters as their text.
+pub reads_digits : (text values result : List ℕ)
+    → length text ≡ 32
+    → AreBytes text
+    → all (map is_digit text) ≡ true
+    → values ≡ map value text
+    → (AreSmall values → result ≡ paired values)
+    → IsForm simple text result
+reads_digits text values result size fine are is_values is_result =
+    let both : AreSmall (map value text) × (map (digit false) (map value text) ≡ lower text) = all_good text fine are in
+    let it : (length (paired (map value text)) ≡ 16) × AreBytes (paired (map value text))
+        × (simple false (paired (map value text)) ≡ map (digit false) (map value text)) =
+      text_of_paired 16 (map value text) (length-map text value ∙ size) both.0 in
+    let whole : result ≡ paired (map value text) =
+      is_result (subst AreSmall (sym is_values) both.0) ∙ ap paired is_values in
+      subst (IsForm simple text) (sym whole) ((it.0, it.1), sym (it.2 ∙ both.1))

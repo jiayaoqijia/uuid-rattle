@@ -1,0 +1,157 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The texts: how long they are, and that each one stands for a single UUID.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.uuid.specs use AreBytes, IsTextOf, IsUuid, braced, digit, hyphenated, lower, part, prefix, simple, urn
+from Rattle.uuid.specs.Lemmas.Explicit use at, each, listed
+from native.Bool use eqb, ltb
+from native.List use drop, length, take, take_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- How long they are
+
+text_size : (form : Bool → List ℕ → List ℕ) (size : ℕ) (u : Bool) (uuid : List ℕ)
+    → ((item : ℕ → ℕ) → length (form u (each 16 item)) ≡ size)
+    → length uuid ≡ 16
+    → length (form u uuid) ≡ size
+text_size form size u uuid is sixteen = ap (λ it. length (form u it)) (listed 16 uuid sixteen) ∙ is (at uuid)
+
+pub length-simple : (u : Bool) (uuid : List ℕ) → length uuid ≡ 16 → length (simple u uuid) ≡ 32
+length-simple u uuid = text_size simple 32 u uuid λ _. refl
+
+pub length-hyphenated : (u : Bool) (uuid : List ℕ) → length uuid ≡ 16 → length (hyphenated u uuid) ≡ 36
+length-hyphenated u uuid = text_size hyphenated 36 u uuid λ _. refl
+
+pub length-braced : (u : Bool) (uuid : List ℕ) → length uuid ≡ 16 → length (braced u uuid) ≡ 38
+length-braced u uuid = text_size braced 38 u uuid λ _. refl
+
+pub length-urn : (u : Bool) (uuid : List ℕ) → length uuid ≡ 16 → length (urn u uuid) ≡ 45
+length-urn u uuid = text_size urn 45 u uuid λ _. refl
+
+-- ---- In lower case, a text in upper case is the one in lower case
+
+pub bytes-take : (n : ℕ) (list : List ℕ) → AreBytes list → AreBytes (take n list)
+bytes-take zero list _ = tt
+bytes-take (suc n) [] _ = tt
+bytes-take (suc n) (x ∷ list) fine = (fine.0, bytes-take n list fine.1)
+
+pub bytes-drop : (n : ℕ) (list : List ℕ) → AreBytes list → AreBytes (drop n list)
+bytes-drop zero list fine = fine
+bytes-drop (suc n) [] _ = tt
+bytes-drop (suc n) (x ∷ list) fine = bytes-drop n list fine.1
+
+lower-digit : (u : Bool) (v : ℕ) → v < 16 → to_ascii_lowercase (digit u v) ≡ digit false v
+unfolding digit
+lower-digit true v small = grind
+lower-digit false v small = grind
+
+lower-simple : (u : Bool) (bytes : List ℕ) → AreBytes bytes → lower (simple u bytes) ≡ simple false bytes
+lower-simple u [] _ = refl
+lower-simple u (b ∷ bytes) fine =
+    λ j. lower-digit u (b / 16) (omega (fine.0)) j ∷ lower-digit u (b % 16) omega j ∷ lower-simple u bytes fine.1 j
+
+lower-append : (one other : List ℕ) → lower (one ++ other) ≡ lower one ++ lower other
+lower-append [] other = refl
+lower-append (c ∷ one) other = ap (λ it. to_ascii_lowercase c ∷ it) (lower-append one other)
+
+lower-hyphenated : (u : Bool) (uuid : List ℕ) → AreBytes uuid → lower (hyphenated u uuid) ≡ hyphenated false uuid
+lower-hyphenated u uuid fine =
+    let a = simple u (part 0 4 uuid) in
+    let b = a ++ 45 ∷ simple u (part 4 2 uuid) in
+    let c = b ++ 45 ∷ simple u (part 6 2 uuid) in
+    let d = c ++ 45 ∷ simple u (part 8 2 uuid) in
+      group d 10 6 ∙ λ j. (group c 8 2 ∙ λ j. (group b 6 2 ∙ λ j. (group a 4 2 ∙ λ j.
+        piece 0 4 j ++ 45 ∷ simple false (part 4 2 uuid)) j
+        ++ 45 ∷ simple false (part 6 2 uuid)) j
+        ++ 45 ∷ simple false (part 8 2 uuid)) j
+        ++ 45 ∷ simple false (part 10 6 uuid)
+  where
+    piece : (start size : ℕ) → lower (simple u (part start size uuid)) ≡ simple false (part start size uuid)
+    piece start size =
+        lower-simple u (part start size uuid) (bytes-take size (drop start uuid) (bytes-drop start uuid fine))
+    group : (before : List ℕ) (start size : ℕ)
+        → lower (before ++ 45 ∷ simple u (part start size uuid))
+          ≡ lower before ++ 45 ∷ simple false (part start size uuid)
+    group before start size =
+        lower-append before (45 ∷ simple u (part start size uuid))
+        ∙ ap (λ it. lower before ++ 45 ∷ it) (piece start size)
+
+-- ---- Each form is a text of its UUID, in lower case and in upper case
+
+pub simple_is_text : (u : Bool) (uuid : List ℕ) → IsUuid uuid → IsTextOf (simple u uuid) uuid
+simple_is_text u uuid good = (good, inl (lower-simple u uuid good.1))
+
+pub hyphenated_is_text : (u : Bool) (uuid : List ℕ) → IsUuid uuid → IsTextOf (hyphenated u uuid) uuid
+hyphenated_is_text u uuid good = (good, inr (inl (lower-hyphenated u uuid good.1)))
+
+pub braced_is_text : (u : Bool) (uuid : List ℕ) → IsUuid uuid → IsTextOf (braced u uuid) uuid
+braced_is_text u uuid good =
+    (good, inr (inr (inl (ap (λ it. 123 ∷ it)
+      (lower-append (hyphenated u uuid) [ 125 ] ∙ ap (λ it. it ++ [ 125 ]) (lower-hyphenated u uuid good.1))))))
+
+pub urn_is_text : (u : Bool) (uuid : List ℕ) → IsUuid uuid → IsTextOf (urn u uuid) uuid
+urn_is_text u uuid good =
+    (good, inr (inr (inr (lower-append prefix (hyphenated u uuid)
+      ∙ ap (λ it. prefix ++ it) (lower-hyphenated u uuid good.1)))))
+
+-- ---- A text stands for one UUID only
+--
+-- For the proof, here is a way back from the text.
+
+value : ℕ → ℕ
+value c = cond (ltb c 97) (c - 48) (c - 87)
+
+value-digit : (v : ℕ) → v < 16 → value (digit false v) ≡ v
+unfolding value digit
+value-digit v small = grind
+
+abbrev unsimple : List ℕ → List ℕ
+unsimple [] = []
+unsimple (_ ∷ []) = []
+unsimple (a ∷ b ∷ rest) = (value a * 16 + value b) ∷ unsimple rest
+
+unsimple-simple : (uuid : List ℕ) → AreBytes uuid → unsimple (simple false uuid) ≡ uuid
+unsimple-simple [] _ = refl
+unsimple-simple (x ∷ uuid) fine =
+    let high : value (digit false (x / 16)) ≡ x / 16 = value-digit (x / 16) (omega (fine.0)) in
+    let low : value (digit false (x % 16)) ≡ x % 16 = value-digit (x % 16) omega in
+    let whole : value (digit false (x / 16)) * 16 + value (digit false (x % 16)) ≡ x = omega (high, low) in
+      λ j. whole j ∷ unsimple-simple uuid fine.1 j
+
+abbrev ungrouped : List ℕ → List ℕ
+ungrouped text = part 0 8 text ++ part 9 4 text ++ part 14 4 text ++ part 19 4 text ++ part 24 12 text
+
+ungrouped-hyphenated : (uuid : List ℕ) → length uuid ≡ 16 → ungrouped (hyphenated false uuid) ≡ simple false uuid
+ungrouped-hyphenated uuid size =
+    ap (λ it. ungrouped (hyphenated false it)) (listed 16 uuid size) ∙ ap (simple false) (sym (listed 16 uuid size))
+
+inner : List ℕ → List ℕ
+inner text =
+    cond (eqb (length text) 32) text
+      (ungrouped (cond (eqb (length text) 36) text (cond (eqb (length text) 38) (part 1 36 text) (drop 9 text))))
+
+inner-is : (text uuid : List ℕ) → IsTextOf text uuid → inner (lower text) ≡ simple false uuid
+unfolding inner
+inner-is text uuid (good, inl is) = ap inner is ∙ rw (length-simple false uuid good.0) refl
+inner-is text uuid (good, inr (inl is)) =
+    ap inner is ∙ rw (length-hyphenated false uuid good.0) (ungrouped-hyphenated uuid good.0)
+inner-is text uuid (good, inr (inr (inl is))) =
+    ap inner is ∙ rw (length-braced false uuid good.0)
+      (ap ungrouped (front (hyphenated false uuid) [ 125 ] 36 (length-hyphenated false uuid good.0))
+        ∙ ungrouped-hyphenated uuid good.0)
+  where
+    front : (one other : List ℕ) (n : ℕ) → length one ≡ n → take n (one ++ other) ≡ one
+    front one other n size = ap (λ k. take k (one ++ other)) (sym size) ∙ take_left one other
+inner-is text uuid (good, inr (inr (inr is))) =
+    ap inner is ∙ rw (length-urn false uuid good.0) (ungrouped-hyphenated uuid good.0)
+
+pub one_uuid : (text one other : List ℕ) → IsTextOf text one → IsTextOf text other → one ≡ other
+one_uuid text one other is is' =
+    sym (unsimple-simple one is.0.1) ∙ ap unsimple (sym (inner-is text one is) ∙ inner-is text other is')
+    ∙ unsimple-simple other is'.0.1

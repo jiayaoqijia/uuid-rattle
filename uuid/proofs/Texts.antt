@@ -1,0 +1,82 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The four texts are ASCII, so they are valid UTF-8.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.uuid.specs use AreBytes, braced, digit, hyphenated, part, prefix, simple, urn
+from Rattle.uuid.specs.Lemmas.Texts use bytes-drop, bytes-take
+from native.List use drop, get_elem?, length, take, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub AreAscii : List ℕ → Type 0
+AreAscii [] = Unit
+AreAscii (c ∷ rest) = (c < 128) × AreAscii rest
+
+ascii-append : (one other : List ℕ) → AreAscii one → AreAscii other → AreAscii (one ++ other)
+ascii-append [] other _ fine = fine
+ascii-append (c ∷ one) other fine fine' = (fine.0, ascii-append one other fine.1 fine')
+
+is_ascii : (text : List ℕ) → AreAscii text → IsAscii text
+is_ascii [] _ i byte below _ = absurd omega
+is_ascii (c ∷ text) fine zero byte _ at = let is : c ≡ byte = cc only at in subst (λ n. n < 128) is fine.0
+is_ascii (c ∷ text) fine (suc i) byte below at = is_ascii text fine.1 i byte omega at
+
+digit-ascii : (u : Bool) (v : ℕ) → v < 16 → digit u v < 128
+unfolding digit
+digit-ascii true v small = grind
+digit-ascii false v small = grind
+
+simple-ascii : (u : Bool) (list : List ℕ) → AreBytes list → AreAscii (simple u list)
+simple-ascii u [] _ = tt
+simple-ascii u (x ∷ list) fine =
+    (digit-ascii u (x / 16) (omega (fine.0)), (digit-ascii u (x % 16) omega, simple-ascii u list fine.1))
+
+hyphenated-ascii : (u : Bool) (uuid : List ℕ) → AreBytes uuid → AreAscii (hyphenated u uuid)
+hyphenated-ascii u uuid fine =
+    let a = simple u (part 0 4 uuid) in
+    let b = a ++ 45 ∷ simple u (part 4 2 uuid) in
+    let c = b ++ 45 ∷ simple u (part 6 2 uuid) in
+    let d = c ++ 45 ∷ simple u (part 8 2 uuid) in
+    let fine-b = ascii-append a (45 ∷ simple u (part 4 2 uuid)) (piece 0 4) (omega, piece 4 2) in
+    let fine-c = ascii-append b (45 ∷ simple u (part 6 2 uuid)) fine-b (omega, piece 6 2) in
+    let fine-d = ascii-append c (45 ∷ simple u (part 8 2 uuid)) fine-c (omega, piece 8 2) in
+      ascii-append d (45 ∷ simple u (part 10 6 uuid)) fine-d (omega, piece 10 6)
+  where
+    piece : (start size : ℕ) → AreAscii (simple u (part start size uuid))
+    piece start size =
+        simple-ascii u (part start size uuid) (bytes-take size (drop start uuid) (bytes-drop start uuid fine))
+
+-- What the code looks at is the text that it has written to the front of the buffer.
+pub front_is : (text rest whole front : List ℕ) (size : ℕ) → length text ≡ size → whole ≡ text ++ rest
+    → front ≡ take size whole
+    → front ≡ text
+front_is text rest whole front size long is_whole is_front =
+    is_front ∙ (λ j. take (sym long j) (is_whole j)) ∙ take_left text rest
+
+utf8 : (text front : List ℕ) → front ≡ text → AreAscii text → IsUtf8 front
+utf8 text front is fine = subst IsUtf8 (sym is) (utf8_of_ascii text (is_ascii text fine))
+
+pub simple-utf8 : (u : Bool) (uuid front : List ℕ) → AreBytes uuid → front ≡ simple u uuid → IsUtf8 front
+simple-utf8 u uuid front fine is = utf8 (simple u uuid) front is (simple-ascii u uuid fine)
+
+pub hyphenated-utf8 : (u : Bool) (uuid front : List ℕ) → AreBytes uuid → front ≡ hyphenated u uuid → IsUtf8 front
+hyphenated-utf8 u uuid front fine is = utf8 (hyphenated u uuid) front is (hyphenated-ascii u uuid fine)
+
+pub braced-utf8 : (u : Bool) (uuid front : List ℕ) → AreBytes uuid → front ≡ braced u uuid → IsUtf8 front
+braced-utf8 u uuid front fine is =
+    utf8 (braced u uuid) front is
+      (omega, ascii-append (hyphenated u uuid) [ 125 ] (hyphenated-ascii u uuid fine) (omega, tt))
+
+pub urn-utf8 : (u : Bool) (uuid front : List ℕ) → AreBytes uuid → front ≡ urn u uuid → IsUtf8 front
+urn-utf8 u uuid front fine is =
+    utf8 (urn u uuid) front is
+      (ascii-append prefix (hyphenated u uuid)
+        (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))))
+        (hyphenated-ascii u uuid fine))

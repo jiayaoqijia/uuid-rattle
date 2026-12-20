@@ -1,0 +1,37 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of `==`, of the order and of hashing, which Rattle's library proves for lists of bytes.
+
+mod impl_proofs {𝓁} where
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.uuid.specs use equal, hashed, order
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub impl-PartialEq-for-Uuid-laws : cmp.IsPartialEquivalence equal
+impl-PartialEq-for-Uuid-laws = partial_laws.of_ties laws.text_total
+
+pub impl-Eq-for-Uuid-laws : cmp.IsEquivalence equal
+impl-Eq-for-Uuid-laws = laws.ties laws.text_total
+
+pub impl-PartialOrd-for-Uuid-laws : cmp.IsPartialOrder equal λ (x y : List ℕ). some (order x y)
+impl-PartialOrd-for-Uuid-laws = partial_laws.of_total laws.text_total
+
+pub impl-Ord-for-Uuid-total : cmp.IsTotalOrder order
+impl-Ord-for-Uuid-total = laws.text_total
+
+pub impl-Ord-for-Uuid-matches_partial_cmp : (x y : List ℕ) → some (order x y) ≡ some (order x y)
+impl-Ord-for-Uuid-matches_partial_cmp = λ _ _. refl
+
+pub impl-Ord-for-Uuid-matches_eq : (x y : List ℕ) → equal x y ≡ cmp.is_eq (order x y)
+impl-Ord-for-Uuid-matches_eq = λ _ _. refl
+
+pub impl-Hash-for-Uuid-respects_eq : hash_laws.Respects equal hashed
+impl-Hash-for-Uuid-respects_eq = λ x y e. hash_laws.by_value hashed (hash_laws.same_text x y e)

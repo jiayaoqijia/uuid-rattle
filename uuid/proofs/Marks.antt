@@ -1,0 +1,93 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The bits of the version and the variant.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.uuid.crate.proofs.Lists use at, each, every, every_is, listed
+from Rattle.uuid.specs use equal, marked, max, nil, number_of, variant_byte, version, version_number
+from Rattle.uuid.specs.Lemmas use equal_is
+from Rattle.uuid.types use
+    Custom, Dce, Future, Mac, Max, Md5, Microsoft, NCS, Nil, RFC4122, Random, Sha1, SortMac, SortRand, Variant, Version
+from native.Bits use bit_and-two-pow-sub-one, bit_or-zero, bit_or_comm, mul-two-pow-bit_or
+from native.Bool use eqb
+from native.List use get_or, get_or-eq_default, length, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, zip_with, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Writing the bits
+
+ncs-holds : every 256 (λ b. eqb (bit_and b 127) (b % 128)) ≡ true
+ncs-holds = refl
+
+rfc-holds : every 256 (λ b. eqb (bit_or (bit_and b 63) 128) (128 + b % 64)) ≡ true
+rfc-holds = refl
+
+microsoft-holds : every 256 (λ b. eqb (bit_or (bit_and b 31) 192) (192 + b % 32)) ≡ true
+microsoft-holds = refl
+
+future-holds : every 256 (λ b. eqb (bit_or b 224) (224 + b % 32)) ≡ true
+future-holds = refl
+
+pub ncs_byte : (b : ℕ) → b < 256 → bit_and b 127 ≡ variant_byte NCS b
+ncs_byte b small = grind only (every_is 256 (λ b. eqb (bit_and b 127) (b % 128)) b ncs-holds small)
+
+pub rfc_byte : (b : ℕ) → b < 256 → bit_or (bit_and b 63) 128 ≡ variant_byte RFC4122 b
+rfc_byte b small = grind only (every_is 256 (λ b. eqb (bit_or (bit_and b 63) 128) (128 + b % 64)) b rfc-holds small)
+
+pub microsoft_byte : (b : ℕ) → b < 256 → bit_or (bit_and b 31) 192 ≡ variant_byte Microsoft b
+microsoft_byte b small =
+    grind only (every_is 256 (λ b. eqb (bit_or (bit_and b 31) 192) (192 + b % 32)) b microsoft-holds small)
+
+pub future_byte : (b : ℕ) → b < 256 → bit_or b 224 ≡ variant_byte Future b
+future_byte b small = grind only (every_is 256 (λ b. eqb (bit_or b 224) (224 + b % 32)) b future-holds small)
+
+number-small : (v : Version) → number_of v < 16
+number-small Nil = omega
+number-small Mac = omega
+number-small Dce = omega
+number-small Md5 = omega
+number-small Random = omega
+number-small Sha1 = omega
+number-small SortMac = omega
+number-small SortRand = omega
+number-small Custom = omega
+number-small Max = omega
+
+pub version_byte : (v : Version) (b : ℕ)
+    → bit_or (number_of v * 2 ^ 4 % 2 ^ 8) (bit_and b 15) ≡ number_of v * 16 + b % 16
+version_byte v b =
+    let small : number_of v < 16 = number-small v in
+    let whole : number_of v * 2 ^ 4 % 2 ^ 8 ≡ number_of v * 2 ^ 4 = omega in
+      (λ j. bit_or (whole j) (bit_and-two-pow-sub-one 4 b j)) ∙ mul-two-pow-bit_or 4 (number_of v) (b % 16) omega
+
+abbrev pub others : List ℕ
+others = [ 255, 255, 255, 255, 255, 255, 15, 255, 63, 255, 255, 255, 255, 255, 255, 255 ]
+
+abbrev pub marks : (number : ℕ) → List ℕ
+marks n = [ 0, 0, 0, 0, 0, 0, n * 2 ^ 4 % 2 ^ 8, 0, 128, 0, 0, 0, 0, 0, 0, 0 ]
+
+pub marked_is : (v : Version) (bytes : List ℕ) → length bytes ≡ 16 → ((i : ℕ) → at bytes i < 256)
+    → zip_with bit_or (zip_with bit_and bytes others) (marks (number_of v)) ≡ marked v bytes
+unfolding zip_with
+marked_is v bytes size small =
+    ap (λ it. zip_with bit_or (zip_with bit_and it others) (marks (number_of v))) (listed 16 bytes size)
+    ∙ explicit v (at bytes) small
+    ∙ ap (marked v) (sym (listed 16 bytes size))
+  where
+    keep : (b : ℕ) → b < 256 → bit_or (bit_and b 255) 0 ≡ b
+    keep b small = bit_or-zero (bit_and b 255) ∙ bit_and-two-pow-sub-one 8 b ∙ omega
+    explicit : (v : Version) (t : ℕ → ℕ) → ((i : ℕ) → t i < 256)
+        → zip_with bit_or (zip_with bit_and (each 16 t) others) (marks (number_of v)) ≡ marked v (each 16 t)
+    explicit v t small =
+        λ j. [
+          keep (t 0) (small 0) j, keep (t 1) (small 1) j, keep (t 2) (small 2) j, keep (t 3) (small 3) j,
+          keep (t 4) (small 4) j, keep (t 5) (small 5) j,
+          (bit_or_comm (bit_and (t 6) 15) (number_of v * 2 ^ 4 % 2 ^ 8) ∙ version_byte v (t 6)) j,
+          keep (t 7) (small 7) j, rfc_byte (t 8) (small 8) j, keep (t 9) (small 9) j, keep (t 10) (small 10) j,
+          keep (t 11) (small 11) j, keep (t 12) (small 12) j, keep (t 13) (small 13) j, keep (t 14) (small 14) j,
+          keep (t 15) (small 15) j
+        ]

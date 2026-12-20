@@ -1,0 +1,117 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The version and the variant: reading them, and what setting them does.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.uuid.specs use equal, marked, max, nil, number_of, variant, version, version_number
+from Rattle.uuid.specs.Lemmas.Equal use equal_is
+from Rattle.uuid.specs.Lemmas.Explicit use at, each, listed
+from Rattle.uuid.types use Custom, Dce, Mac, Max, Md5, Nil, RFC4122, Random, Sha1, SortMac, SortRand, Version
+from native.Bool use ltb
+from native.List use get_or, get_or-eq_default, get_or-set-ne, length, replicate
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Reading the version
+
+abbrev names : List (Option Version)
+names = [ none, some Mac, some Dce, some Md5, some Random, some Sha1, some SortMac, some SortRand, some Custom ]
+
+pub version_nil : (uuid : List ℕ) → uuid ≡ nil → version uuid ≡ some Nil
+version_nil uuid is =
+    rw (let it : equal uuid nil ≡ true = (equal_is uuid nil).1 is in it) refl
+
+not_so : (one other : List ℕ) → (one ≢ other) → equal one other ≡ false
+not_so one other apart = go (equal one other) refl
+  where
+    go : (b : Bool) → equal one other ≡ b → equal one other ≡ false
+    go true is = absurd (apart ((equal_is one other).0 is))
+    go false is = is
+
+pub version_max : (uuid : List ℕ) → uuid ≡ max → version uuid ≡ some Max
+unfolding replicate
+version_max uuid is = ap version is
+
+pub version_other : (uuid : List ℕ) (n : ℕ) → version_number uuid ≡ n → uuid ≢ nil → uuid ≢ max
+    → version uuid ≡ get_or names n none
+version_other uuid n is not_nil not_max =
+    rw (not_so uuid nil not_nil, not_so uuid max not_max) (ap (λ n. get_or names n none) is)
+
+-- Nil's number is 0, and that of max is 15.
+pub not_nil : (uuid : List ℕ) (n : ℕ) → version_number uuid ≡ n → 0 < n → uuid ≢ nil
+unfolding replicate
+not_nil uuid n is some_ same = absurd (omega (is, ap version_number same, some_))
+
+pub not_max : (uuid : List ℕ) (n : ℕ) → version_number uuid ≡ n → n < 15 → uuid ≢ max
+unfolding replicate
+not_max uuid n is small same = absurd (omega (is, ap version_number same, small))
+
+pub version_named : (uuid : List ℕ) (n : ℕ) → version_number uuid ≡ n → 0 < n → n < 15
+    → version uuid ≡ get_or names n none
+version_named uuid n is some_ small = version_other uuid n is (not_nil uuid n is some_) (not_max uuid n is small)
+
+pub version_none : (uuid : List ℕ) → (version_number uuid ≡ 0 → uuid ≢ nil) → (version_number uuid ≡ 15 → uuid ≢ max)
+    → ((version_number uuid ≡ 0) ⊎ (8 < version_number uuid))
+    → version uuid ≡ none
+unfolding replicate
+version_none uuid zero_ fifteen at_ =
+    version_other uuid (version_number uuid) refl
+      (λ same. zero_ (ap version_number same) same)
+      (λ same. fifteen (ap version_number same) same)
+    ∙ elim at_ [
+        | inl it ↦ ap (λ n. get_or names n none) it
+        | inr it ↦ get_or-eq_default names none {n = version_number uuid} (omega it)
+      ]
+
+-- ---- After `marked`
+
+marked-six : (v : Version) (bytes : List ℕ) → length bytes ≡ 16
+    → at (marked v bytes) 6 ≡ number_of v * 16 + at bytes 6 % 16
+marked-six v bytes size =
+    ap (λ it. at (marked v it) 6) (listed 16 bytes size)
+    ∙ ap (λ it. number_of v * 16 + at it 6 % 16) (sym (listed 16 bytes size))
+
+marked-eight : (v : Version) (bytes : List ℕ) → length bytes ≡ 16 → at (marked v bytes) 8 ≡ 128 + at bytes 8 % 64
+marked-eight v bytes size =
+    ap (λ it. at (marked v it) 8) (listed 16 bytes size) ∙ ap (λ it. 128 + at it 8 % 64) (sym (listed 16 bytes size))
+
+-- The number of the version is the one that was asked for, and the variant is the RFC's.
+pub marked-number : (v : Version) (bytes : List ℕ) → length bytes ≡ 16 → version_number (marked v bytes) ≡ number_of v
+marked-number v bytes size = omega (marked-six v bytes size)
+
+pub marked-variant : (v : Version) (bytes : List ℕ) → length bytes ≡ 16 → variant (marked v bytes) ≡ RFC4122
+marked-variant v bytes size =
+    let b = at (marked v bytes) 8 in
+    let is : b ≡ 128 + at bytes 8 % 64 = marked-eight v bytes size in
+      rw (let low : ltb b 128 ≡ false = grind only is in low, let high : ltb b 192 ≡ true = grind only is in high) refl
+
+-- So `get_version` gives it back, unless it is nil's or max's.
+pub marked-version : (v : Version) (bytes : List ℕ) → length bytes ≡ 16 → v ≢ Nil → v ≢ Max
+    → version (marked v bytes) ≡ some v
+marked-version Nil bytes size other _ = absurd (other refl)
+marked-version Mac bytes size _ _ = version_named (marked Mac bytes) 1 (marked-number Mac bytes size) omega omega
+marked-version Dce bytes size _ _ = version_named (marked Dce bytes) 2 (marked-number Dce bytes size) omega omega
+marked-version Md5 bytes size _ _ = version_named (marked Md5 bytes) 3 (marked-number Md5 bytes size) omega omega
+marked-version Random bytes size _ _ =
+    version_named (marked Random bytes) 4 (marked-number Random bytes size) omega omega
+marked-version Sha1 bytes size _ _ = version_named (marked Sha1 bytes) 5 (marked-number Sha1 bytes size) omega omega
+marked-version SortMac bytes size _ _ =
+    version_named (marked SortMac bytes) 6 (marked-number SortMac bytes size) omega omega
+marked-version SortRand bytes size _ _ =
+    version_named (marked SortRand bytes) 7 (marked-number SortRand bytes size) omega omega
+marked-version Custom bytes size _ _ =
+    version_named (marked Custom bytes) 8 (marked-number Custom bytes size) omega omega
+marked-version Max bytes size _ other = absurd (other refl)
+
+-- All other bits stay as they were: the bytes but two, the low four bits of byte 6, and the low six of byte 8.
+pub marked-others : (v : Version) (bytes : List ℕ) (i : ℕ) → i ≢ 6 → i ≢ 8 → at (marked v bytes) i ≡ at bytes i
+marked-others v bytes i not_six not_eight =
+    get_or-set-ne _ 8 i _ 0 (λ is. not_eight (sym is)) ∙ get_or-set-ne bytes 6 i _ 0 (λ is. not_six (sym is))
+
+pub marked-low_bits : (v : Version) (bytes : List ℕ) → length bytes ≡ 16
+    → (at (marked v bytes) 6 % 16 ≡ at bytes 6 % 16) × (at (marked v bytes) 8 % 64 ≡ at bytes 8 % 64)
+marked-low_bits v bytes size = (omega (marked-six v bytes size), omega (marked-eight v bytes size))

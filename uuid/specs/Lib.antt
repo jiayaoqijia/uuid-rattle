@@ -1,0 +1,248 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- UUIDs as RFC 9562 defines them: their fields, their marks, their texts, and reading a text.
+--
+-- A UUID is the list of its 16 bytes, the first byte first, and a byte is a number below 256. A text is the list of its
+-- bytes too. This file is all that a reader has to compare with the RFC and with the documentation of the Rust crate
+-- `uuid`. `Examples.antt` computes the RFC's examples with it, and `Lemmas.antt` has what follows from it.
+
+pub mod Examples
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+pub from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_big_endian
+use Rattle.core.specs.Traits.Hash as state
+pub from Rattle.std.specs.Fmt use exactly
+from Rattle.core.specs.Traits.Cmp use Ordering, text_cmp, text_eq
+from Rattle.core.specs.Text.Char use is_ascii_hexdigit, to_ascii_lowercase
+from Rattle.core.specs.Text.Characters use first_character
+from Rattle.uuid.types use
+    Custom, Dce, Future, Mac, Max, Md5, Microsoft, NCS, Nil, RFC4122, Random, Sha1, SortMac, SortRand, Variant, Version,
+    error-Error, error-ErrorKind, ParseChar, ParseGroupCount, ParseGroupLength, ParseLength
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, set, take
+pub from native.List use get_or, replicate
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = Unit
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
+
+abbrev pub IsUuid : List ℕ → Type 0
+IsUuid uuid = (length uuid ≡ 16) × AreBytes uuid
+
+-- ---- Numbers, whose bytes stand in network order: the highest comes first
+--
+-- `big_endian n x` is the `n` low bytes of `x` in that order, and `of_big_endian` is the number that some bytes stand
+-- for. Rattle's library defines both. So a UUID as one number is `of_big_endian uuid`.
+
+-- Bytes 0 to 3, 4 and 5, 6 and 7, and 8 to 15.
+abbrev pub of_fields : (first second third : ℕ) (last : List ℕ) → List ℕ
+of_fields first second third last = big_endian 4 first ++ big_endian 2 second ++ big_endian 2 third ++ last
+
+-- `size` bytes, from `start` on.
+abbrev pub part : (start size : ℕ) → List ℕ → List ℕ
+part start size uuid = take size (drop start uuid)
+
+-- Two UUIDs are equal if their bytes are. In their order, the first byte that differs decides (section 6.11), and that
+-- is also the order of their numbers.
+abbrev pub equal : List ℕ → List ℕ → Bool
+equal = text_eq
+
+abbrev pub order : List ℕ → List ℕ → Ordering
+order = text_cmp
+
+-- What a hasher is given.
+abbrev pub hashed : List ℕ → state.State → state.State
+hashed = state.bytes
+
+-- ---- Nil and max (RFC 9562, sections 5.9 and 5.10)
+
+abbrev pub nil : List ℕ
+nil = replicate 16 0
+
+abbrev pub max : List ℕ
+max = replicate 16 255
+
+-- ---- The version, which is the high half of byte 6 (section 4.2)
+
+abbrev pub version_number : List ℕ → ℕ
+version_number uuid = get_or uuid 6 0 / 16
+
+-- 0 and 15 belong to nil and max alone, and 9 to 14 are for the future.
+abbrev pub version : List ℕ → Option Version
+version uuid =
+    cond (equal uuid nil) (some Nil)
+      (cond (equal uuid max) (some Max)
+        (get_or [
+          none, some Mac, some Dce, some Md5, some Random, some Sha1, some SortMac, some SortRand, some Custom
+        ] (version_number uuid) none))
+
+abbrev pub number_of : Version → ℕ
+number_of Nil = 0
+number_of Mac = 1
+number_of Dce = 2
+number_of Md5 = 3
+number_of Random = 4
+number_of Sha1 = 5
+number_of SortMac = 6
+number_of SortRand = 7
+number_of Custom = 8
+number_of Max = 15
+
+-- The low half of the byte stays, and so do the others.
+abbrev pub with_version : Version → List ℕ → List ℕ
+with_version v uuid = set uuid 6 (number_of v * 16 + get_or uuid 6 0 % 16)
+
+-- ---- The variant, which is in the first one to three bits of byte 8 (section 4.1, table 1)
+
+abbrev pub variant : List ℕ → Variant
+variant uuid =
+    let byte = get_or uuid 8 0 in
+    cond (ltb byte 128) NCS (cond (ltb byte 192) RFC4122 (cond (ltb byte 224) Microsoft Future))
+
+-- That byte with the bits of a variant. The bits after them stay.
+abbrev pub variant_byte : Variant → ℕ → ℕ
+variant_byte NCS byte = byte % 128
+variant_byte RFC4122 byte = 128 + byte % 64
+variant_byte Microsoft byte = 192 + byte % 32
+variant_byte Future byte = 224 + byte % 32
+
+abbrev pub with_variant : Variant → List ℕ → List ℕ
+with_variant v uuid = set uuid 8 (variant_byte v (get_or uuid 8 0))
+
+-- ---- New UUIDs, from bytes that the caller brings (sections 5.4, 5.7 and 5.8)
+
+abbrev pub marked : Version → List ℕ → List ℕ
+marked v bytes = with_variant RFC4122 (with_version v bytes)
+
+-- Version 7 starts with 48 bits of milliseconds since 1970, and the caller's ten bytes follow.
+abbrev pub timed : (millis : ℕ) (random : List ℕ) → List ℕ
+timed millis random = marked SortRand (big_endian 6 millis ++ random)
+
+-- ---- Texts (section 4)
+
+-- 0 to 9 are `0` to `9`, and 10 to 15 are `a` to `f` or `A` to `F`.
+unfoldable pub digit : (is_upper : Bool) → ℕ → ℕ
+digit is_upper v = cond (ltb v 10) (b'0' + v) (cond is_upper b'A' b'a' + (v - 10))
+
+-- Each byte becomes two digits, and the one for its high half comes first.
+abbrev pub simple : (is_upper : Bool) → List ℕ → List ℕ
+simple u [] = []
+simple u (byte ∷ rest) = digit u (byte / 16) ∷ digit u (byte % 16) ∷ simple u rest
+
+-- Groups of 4, 2, 2, 2 and 6 bytes, with `-` between them.
+abbrev pub hyphenated : (is_upper : Bool) → List ℕ → List ℕ
+hyphenated u uuid =
+    simple u (part 0 4 uuid)
+    ++ b'-' ∷ simple u (part 4 2 uuid)
+    ++ b'-' ∷ simple u (part 6 2 uuid)
+    ++ b'-' ∷ simple u (part 8 2 uuid)
+    ++ b'-' ∷ simple u (part 10 6 uuid)
+
+-- The same between `{` and `}`.
+abbrev pub braced : (is_upper : Bool) → List ℕ → List ℕ
+braced u uuid = b'{' ∷ hyphenated u uuid ++ [ b'}' ]
+
+abbrev pub prefix : List ℕ
+prefix = [ b'u', b'r', b'n', b':', b'u', b'u', b'i', b'd', b':' ]
+
+-- The same after the prefix, which is always in lower case.
+abbrev pub urn : (is_upper : Bool) → List ℕ → List ℕ
+urn u uuid = prefix ++ hyphenated u uuid
+
+-- ---- Reading a text
+
+abbrev pub lower : List ℕ → List ℕ
+lower = map to_ascii_lowercase
+
+-- One of the four texts of the UUID, where each letter may be in either case.
+abbrev pub IsTextOf : (text uuid : List ℕ) → Type 0
+IsTextOf text uuid =
+    IsUuid uuid
+    × ((lower text ≡ simple false uuid)
+      ⊎ (lower text ≡ hyphenated false uuid)
+      ⊎ (lower text ≡ braced false uuid)
+      ⊎ (lower text ≡ urn false uuid))
+
+-- What some code reads in a text: the one UUID whose text this is, or nothing if there is none.
+abbrev pub Reads : (IsText : (text uuid : List ℕ) → Type 0) (text : List ℕ) → Option (List ℕ) → Type 0
+Reads IsText text (some uuid) = IsText text uuid
+Reads IsText text none = (uuid : List ℕ) → ¬ (IsText text uuid)
+
+abbrev pub IsForm : (form : Bool → List ℕ → List ℕ) (text uuid : List ℕ) → Type 0
+IsForm form text uuid = IsUuid uuid × (lower text ≡ form false uuid)
+
+abbrev pub IsNoText : (text : List ℕ) → Type 0
+IsNoText text = (uuid : List ℕ) → ¬ (IsTextOf text uuid)
+
+-- ---- Why a text is refused, as the Rust crate says it
+
+-- The place of the first character that is neither a digit nor `-`. It is counted from `place`.
+abbrev pub stranger : (place : ℕ) → List ℕ → Option ℕ
+stranger place [] = none
+stranger place (c ∷ rest) = cond (is_ascii_hexdigit c || eqb c b'-') (stranger (suc place) rest) (some place)
+
+-- How long each group between the hyphens is. There is at least one.
+abbrev pub groups : List ℕ → List ℕ
+groups [] = [ 0 ]
+groups (c ∷ rest) = cond (eqb c b'-') (0 ∷ groups rest) (suc (get_or (groups rest) 0 0) ∷ drop 1 (groups rest))
+
+-- The first group that isn't as long as it should be, and else the last one. `at` is where it should start, and the
+-- crate counts that from 1.
+abbrev pub wrong_group : (group at : ℕ) (wanted sizes : List ℕ) → error-ErrorKind
+wrong_group group at (want ∷ wanted) (size ∷ sizes) =
+    cond (eqb size want) (wrong_group (suc group) (at + want + 1) wanted sizes)
+      (ParseGroupLength group size (at + 1))
+wrong_group group at _ sizes = ParseGroupLength group (get_or sizes 0 0) (at + 1)
+
+-- What is wrong in `body`, the part of the text without braces or prefix. Places are counted from `start`. `size` is
+-- the whole text's length, which is blamed if there is no hyphen and nothing says that there should be.
+abbrev pub blamed : (size start : ℕ) (has_hyphens : Bool) (body : List ℕ) → error-ErrorKind
+blamed size start has_hyphens body =
+    elim (stranger 0 body) [
+      | some place ↦ ParseChar (first_character (drop place body)) (start + place)
+      | none ↦
+        let count = length (groups body) in
+        cond (eqb count 1 && not has_hyphens) (ParseLength size)
+          (cond (eqb count 5) (wrong_group 0 start [ 8, 4, 4, 4 ] (groups body)) (ParseGroupCount count))
+    ]
+
+abbrev pub has_braces : List ℕ → Bool
+has_braces text = eqb (get_or text 0 0) b'{' && eqb (get_or text (length text - 1) 0) b'}'
+
+-- The text starts with this, but for the case of its letters.
+abbrev pub starts : (first text : List ℕ) → Bool
+starts [] _ = true
+starts (c ∷ first) [] = false
+starts (c ∷ first) (d ∷ text) = eqb (to_ascii_lowercase d) c && starts first text
+
+abbrev pub has_prefix : List ℕ → Bool
+has_prefix = starts prefix
+
+-- If what is left without braces or prefix has the length of a hyphenated text, then the crate counts places from
+-- there, and not from the start of the whole text.
+abbrev pub why : List ℕ → error-ErrorKind
+why text =
+    let size = length text in
+    cond (eqb size 0 || ltb 45 size) (ParseLength size)
+      (cond (eqb size 36) (blamed size 0 true text)
+        (cond (has_braces text) (blamed size (cond (eqb size 38) 0 1) true (part 1 (size - 2) text))
+          (cond (has_prefix text) (blamed size (cond (eqb size 45) 0 9) true (drop 9 text))
+            (blamed size 0 false text))))
+
+-- What `parse_str` gives: the one UUID that the text stands for, or why there is none.
+abbrev pub Parses : (text : List ℕ) → Result (List ℕ) error-Error → Type 0
+Parses text (Ok uuid) = IsTextOf text uuid
+Parses text (Err error) = IsNoText text × (error.field-0 ≡ why text)
+
+-- The same for `try_parse`, whose error is always the same one.
+abbrev pub TriesToParse : (text : List ℕ) → Result (List ℕ) error-Error → Type 0
+TriesToParse text (Ok uuid) = IsTextOf text uuid
+TriesToParse text (Err _) = IsNoText text

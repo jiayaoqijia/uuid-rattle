@@ -1,0 +1,87 @@
+-- Copyright 2026 The uuid-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A UUID as one number, and as two.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use Equal, Ordering, and_then, nat_cmp, text_cmp
+from Rattle.uuid.specs use AreBytes, IsUuid, max, nil, of_big_endian, part
+from Rattle.uuid.specs.Lemmas.Numbers use
+    alike, number-below, of_big_endian-append, order-append, order-number, same_number
+from Rattle.uuid.specs.Lemmas.Texts use bytes-drop, bytes-take
+from native.Bool use eqb
+from native.List use drop, length, length-drop, length-take_of_le, replicate, take, take-append-drop, take_of_length-le
+from std.Bool use true
+from std.List use List, ◌++◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+all_sixteen : (uuid : List ℕ) → length uuid ≡ 16 → part 8 8 uuid ≡ drop 8 uuid
+all_sixteen uuid size = take_of_length-le (drop 8 uuid) {i = 8} (omega (length-drop 8 uuid, size))
+
+pub two_halves : (uuid : List ℕ) (value : ℕ) → length uuid ≡ 16 → AreBytes uuid → value ≡ of_big_endian uuid
+    → (value / 2 ^ 64 ≡ of_big_endian (part 0 8 uuid))
+      × (value % (1 * 2 ^ 64 % 2 ^ 128) ≡ of_big_endian (part 8 8 uuid))
+two_halves uuid value size fine is =
+    let front = take 8 uuid in
+    let back = drop 8 uuid in
+    let long : length back ≡ 8 = omega (length-drop 8 uuid, size) in
+    let whole : value ≡ of_big_endian front * 2 ^ 64 + of_big_endian back =
+      is ∙ ap of_big_endian (sym (take-append-drop 8 uuid)) ∙ of_big_endian-append front back
+      ∙ ap (λ n. of_big_endian front * 256 ^ n + of_big_endian back) long in
+    let small : of_big_endian back < 2 ^ 64 =
+      subst (λ n. of_big_endian back < 256 ^ n) long (number-below back (bytes-drop 8 uuid fine)) in
+      (omega only (whole, small),
+        (let low : value % (1 * 2 ^ 64 % 2 ^ 128) ≡ of_big_endian back = omega only (whole, small) in low)
+        ∙ ap of_big_endian (sym (all_sixteen uuid size)))
+
+pub by_halves : (one other : List ℕ) → length one ≡ 16 → length other ≡ 16 → AreBytes one → AreBytes other
+    → text_cmp one other
+      ≡ and_then (nat_cmp (of_big_endian (part 0 8 one)) (of_big_endian (part 0 8 other)))
+          (nat_cmp (of_big_endian (part 8 8 one)) (of_big_endian (part 8 8 other)))
+by_halves one other size size' fine fine' =
+    let same : length (take 8 one) ≡ length (take 8 other) =
+      length-take_of_le 8 one (omega size) ∙ sym (length-take_of_le 8 other (omega (size'))) in
+    let same' : length (part 8 8 one) ≡ length (part 8 8 other) =
+      ap length (all_sixteen one size) ∙ omega (length-drop 8 one, length-drop 8 other, size, size')
+      ∙ ap length (sym (all_sixteen other size')) in
+      (λ j. text_cmp (whole one size j) (whole other size' j))
+      ∙ order-append (take 8 one) (take 8 other) (part 8 8 one) (part 8 8 other) same
+      ∙ λ j. and_then
+          (order-number (take 8 one) (take 8 other) (bytes-take 8 one fine) (bytes-take 8 other fine') same j)
+          (order-number (part 8 8 one) (part 8 8 other) (bytes-take 8 (drop 8 one) (bytes-drop 8 one fine))
+            (bytes-take 8 (drop 8 other) (bytes-drop 8 other fine')) same' j)
+  where
+    whole : (uuid : List ℕ) → length uuid ≡ 16 → uuid ≡ take 8 uuid ++ part 8 8 uuid
+    whole uuid size = sym (take-append-drop 8 uuid) ∙ ap (λ it. take 8 uuid ++ it) (sym (all_sixteen uuid size))
+
+pub first_decides : (a c : ℕ) (rest : Ordering) → a ≢ c → and_then (nat_cmp a c) rest ≡ nat_cmp a c
+first_decides a c rest apart = grind_qf
+
+pub second_decides : (a c : ℕ) (rest : Ordering) → a ≡ c → and_then (nat_cmp a c) rest ≡ rest
+second_decides a c rest same = rw (same, alike c) refl
+
+pub is_the : (uuid other : List ℕ) (value number : ℕ) → length uuid ≡ 16 → AreBytes uuid → IsUuid other
+    → value ≡ of_big_endian uuid
+    → number ≡ of_big_endian other
+    → (eqb value number ≡ true) ↔ (uuid ≡ other)
+is_the uuid other value number size fine good is is' =
+    (λ same.
+      let it : value ≡ number = grind only same in
+        same_number uuid other fine good.1 (size ∙ sym good.0) (sym is ∙ it ∙ is'),
+    λ same.
+      let it : value ≡ number = is ∙ ap of_big_endian same ∙ sym is' in
+        grind only it)
+
+copies-bytes : (n b : ℕ) → b < 256 → AreBytes (replicate n b)
+unfolding replicate
+copies-bytes zero b _ = tt
+copies-bytes (suc n) b small = (small, copies-bytes n b small)
+
+pub nil_good : IsUuid nil × (0 ≡ of_big_endian nil)
+unfolding replicate
+nil_good = ((refl, copies-bytes 16 0 omega), refl)
+
+pub max_good : IsUuid max × (2 ^ 128 - 1 ≡ of_big_endian max)
+unfolding replicate
+max_good = ((refl, copies-bytes 16 255 omega), refl)

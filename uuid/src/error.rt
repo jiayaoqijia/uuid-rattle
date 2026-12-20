@@ -1,0 +1,46 @@
+// Copyright 2026 The uuid-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why bytes or a text aren't a UUID.
+
+use std::fmt;
+
+/// Why bytes or a text aren't a UUID. Its `Display` and its `Debug` say what it holds, in the Rust crate's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Error(pub(crate) ErrorKind);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ErrorKind {
+    /// A character that can't be there, and its place.
+    ParseChar { character: char, index: usize },
+    /// A slice that doesn't have 16 bytes.
+    ParseByteLength { len: usize },
+    /// There aren't five groups.
+    ParseGroupCount { count: usize },
+    /// A group with the wrong length.
+    ParseGroupLength { group: usize, len: usize, index: usize },
+    /// The text's length fits no form.
+    ParseLength { len: usize },
+    /// Nothing more is known.
+    ParseOther(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ErrorKind::ParseChar { character, index } => {
+                write!(f, "invalid character: found `{}` at {}", character, index)
+            }
+            ErrorKind::ParseByteLength { len } => write!(f, "invalid length: expected 16 bytes, found {}", len),
+            ErrorKind::ParseGroupCount { count } => write!(f, "invalid group count: expected 5, found {}", count),
+            ErrorKind::ParseGroupLength { group, len, .. } => {
+                let expected = if group == 0 { 8 } else if group < 4 { 4 } else { 12 };
+                write!(f, "invalid group length in group {}: expected {}, found {}", group, expected, len)
+            }
+            ErrorKind::ParseLength { len } => write!(f, "invalid length: found {}", len),
+            ErrorKind::ParseOther(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
